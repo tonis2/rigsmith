@@ -513,11 +513,13 @@ fn int run_loop(
 		runtime.tick((double)elapsed_ns / 1_000_000.0, poll.input);
 
 		// A model opened as a new scene (a recent row, an asset), a model
-		// imported into this one, a scene. Serviced between frames because
-		// each replaces the arrays the picker and the scene are built from.
+		// imported into this one, a scene, or files dropped onto the window.
+		// Serviced between frames because each replaces the arrays the picker
+		// and the scene are built from.
 		if (app.pending_open.len > 0) service_open(&app);
 		if (app.pending_add.len > 0) app.service_pending_add();
 		if (app.pending_scene.len > 0) app.service_pending_scene();
+		bool dropped = service_drops(&app, window);
 		// A chunk of a capture's training set, or its reference picture: drawn
 		// with the stage renderer, so between frames as the MCP renders are.
 		app.service_capture();
@@ -540,7 +542,7 @@ fn int run_loop(
 			return 1;
 		}
 		quiet = presented && !runtime.is_animating() && !runtime.is_simulating()
-			&& !poll.camera_moved && handled == 0 && ui_idle && !level_working;
+			&& !poll.camera_moved && handled == 0 && ui_idle && !level_working && !dropped;
 	}
 	return 0;
 }
@@ -582,4 +584,17 @@ fn void service_open(AppState* self) @local
 	String path = self.take_pending_open();
 	defer path.free(mem);
 	(void)self.open_model_file(path);
+}
+
+<*
+ Drain any files dropped onto the window since the last frame and import them.
+*>
+fn bool service_drops(AppState* self, c3w::Window* window) @local
+{
+	@pool()
+	{
+		String paths = window.take_drops(tmem);
+		if (paths.len == 0) return false;
+		return self.drop_files(paths);
+	};
 }

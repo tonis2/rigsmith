@@ -338,3 +338,78 @@ fn void add_character_refuses_a_level() @test
 	if (try opened) opened.free(mem);
 	test::@check(@ok(opened) && f.app.has_level(), "open_level does not open it");
 }
+
+// ---------------------------------------------------------------------------
+// Drag and drop onto the window
+// ---------------------------------------------------------------------------
+
+<* Dropping a .glb character onto an empty scene loads it, and a second adds beside it. *>
+fn void dropping_glb_files_loads_and_adds_characters() @test
+{
+	String first = helpers::copy_into(IMPORT_FOLDER, string::tformat("%s/humanoid.glb", library::ready()), "drop_one.glb");
+	String second = helpers::copy_into(IMPORT_FOLDER, string::tformat("%s/humanoid.glb", library::ready()), "drop_two.GLB");
+	defer { first.free(mem); second.free(mem); }
+	(void)file::delete(IMPORT_FOLDER +++ "/drop_one.rigsmith.json");
+	(void)file::delete(IMPORT_FOLDER +++ "/drop_two.rigsmith.json");
+
+	crig::AppState app = crig::new_app({}, "");
+	defer app.free();
+
+	test::@check(!app.drop_files(""), "an empty drop does nothing");
+	test::@check(!app.drop_files("\n\r\n"), "blank lines do nothing");
+
+	test::@check(app.drop_files(string::tformat("%s\n", first)), "the dropped model is taken");
+	test::@check(app.has_mesh() && app.source_path == first, "it loaded into the empty scene: %s", app.source_path);
+	test::eq((int)app.character_count(), 1);
+
+	test::@check(app.drop_files(string::tformat("%s\r\n", second)), "the second model is taken");
+	test::eq((int)app.character_count(), 2);
+	test::@check(app.source_path == second, "and focused: %s", app.source_path);
+
+	// Dropping the first file again focuses it rather than adding a duplicate.
+	test::@check(app.drop_files(first), "re-dropping an open file is accepted");
+	test::eq((int)app.character_count(), 2);
+	test::@check(app.source_path == first, "and returns focus to it: %s", app.source_path);
+}
+
+<* A multi-file drop brings every glTF in order, handles levels, and ignores non-glTF neighbours. *>
+fn void dropping_several_files_imports_gltfs_and_skips_neighbours() @test
+{
+	String one = helpers::copy_into(IMPORT_FOLDER, string::tformat("%s/humanoid.glb", library::ready()), "multi_a.glb");
+	String two = helpers::copy_into(IMPORT_FOLDER, string::tformat("%s/humanoid.glb", library::ready()), "multi_b.glb");
+	String level = write_collider_level("multi_level.gltf");
+	defer { one.free(mem); two.free(mem); level.free(mem); }
+	(void)file::delete(IMPORT_FOLDER +++ "/multi_a.rigsmith.json");
+	(void)file::delete(IMPORT_FOLDER +++ "/multi_b.rigsmith.json");
+
+	crig::AppState app = crig::new_app({}, "");
+	defer app.free();
+
+	String batch = string::tformat("%s\n%s/multi_a.rigsmith.json\n%s\n%s\n", one, IMPORT_FOLDER, two, level);
+	test::@check(app.drop_files(batch), "the batch is taken");
+	test::eq((int)app.character_count(), 2);
+	test::@check(app.has_level() && app.level_path == level, "the level opened too: %s", app.level_path);
+	test::@check(!app.notice().contains("is not a .glb"), "the sidecar neighbour did not overwrite the notice: %s", app.notice());
+}
+
+<* Non-glTF files, folders and cutscene files give clear notices without changing the scene. *>
+fn void dropping_unsupported_files_is_refused() @test
+{
+	(void)path::mkdir(IMPORT_FOLDER, true);
+	String note = IMPORT_FOLDER +++ "/readme.txt";
+	file::save(note, "hello")!!;
+
+	crig::AppState app = crig::new_app({}, "");
+	defer app.free();
+
+	test::@check(app.drop_files(note), "the refusal still updates the notice");
+	test::@check(app.notice().contains("readme.txt is not a .glb or .gltf file"), "notice: %s", app.notice());
+	test::@check(!app.has_mesh() && !app.has_level(), "nothing opened");
+
+	test::@check(app.drop_files(string::tformat("%s/\n", IMPORT_FOLDER)), "a dropped folder is refused");
+	test::@check(app.notice().contains("test-level-import is not a .glb or .gltf file"), "folder notice: %s", app.notice());
+
+	test::@check(app.drop_files("assets/cutscenes/intro.cutscene.glb\n"), "a cutscene drop is handled");
+	test::@check(app.notice().contains("intro.cutscene.glb is a cutscene file"), "cutscene notice: %s", app.notice());
+	test::@check(!app.has_mesh() && !app.has_level(), "and refused");
+}

@@ -39,3 +39,8 @@
 - **Rule:** adding or removing a library folder rescans it at once, and `rescan_assets` rebuilds every Assets pane before it is drawn again: the library chooser and the sidebar borrow what the rescan frees.
 - **Why:** adding a folder in the settings with the Assets pane up crashed: the chooser drew labels the rescan had freed.
 - **Tests:** `changing_the_libraries_rebuilds_the_assets_pane` in `test/ui/workspace_areas_test.c3`.
+
+## Dropping files onto the window imports them
+- **Rule:** files dropped onto the window take the same door as File › Import .glb (`import_glb`): each `.glb` or `.gltf` (in any case) opens as a character (loaded into an empty scene, added beside the cast otherwise, or focused when already open), as the level behind the scene, or refused with a notice if it is a cutscene file. Dropping several files brings every `.glb` / `.gltf` in order, ignoring non-glTF neighbours (such as a sidecar `.rigsmith.json` dragged beside its `.glb`); a drop with no `.glb` or `.gltf` says so in a notice.
+- **Why:** dragging a model from a file manager or browser download bar should be a shortcut to Import, not a second way to open that drops unsaved work or misreads a level.
+- **Tests:** the drop checks in `test/level_test.c3`.

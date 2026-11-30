@@ -320,7 +320,7 @@ fn void Viewport.activate_camera(&self, Element* elem)
 // screen when it shows, and it is an instruction rather than a readout.
 const float PROMPT_TEXT_SIZE = 15.0;
 
-const String PROMPT_NO_MESH @private = "empty scene · File > Import .glb  (Ctrl+I)";
+const String PROMPT_NO_MESH @private = "empty scene · drop a .glb or File > Import .glb  (Ctrl+I)";
 const String PROMPT_NO_RIG @private = "no skeleton · Rig > Apply body plan";
 
 <*
