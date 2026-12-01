@@ -249,12 +249,18 @@ fn void import_auto_binds_the_files_own_clips() @test
 
 	// How many clips the file carries — every one drives the humanoid rig, so every
 	// one must bind. Read here rather than hard-coded, so the assertion still holds
-	// if the fixture's clip set changes.
+	// if the fixture's clip set changes. The rest pose a save writes first is not a clip.
 	gltf::GltfStream stream = gltf::open(path, mem)!!;
-	sz file_clips = stream.gltf.animations.len();
+	sz file_clips = 0;
+	String first = "";
+	foreach (usz i, anim : stream.gltf.animations)
+	{
+		if (crig::is_rest_clip(&stream, i)) continue;
+		if (file_clips == 0) first = anim.name.copy(mem);
+		file_clips++;
+	}
 	test::@check(file_clips > 0, "the humanoid fixture should carry clips");
-	String first = file_clips > 0 ? stream.gltf.animations[0].name.copy(mem) : "";
-	defer if (file_clips > 0) first.free(mem);
+	defer if (first.len > 0) first.free(mem);
 	stream.close();
 
 	rig::TriMesh mesh = rig::load_gltf(mem, path)!!;
@@ -313,9 +319,7 @@ fn void current_file_group_lists_the_model_animations() @test
 	defer (void)file::delete(path);
 	defer (void)file::delete("build/current-file-group.rigsmith.json");
 
-	gltf::GltfStream stream = gltf::open(path, mem)!!;
-	sz file_clips = stream.gltf.animations.len();
-	stream.close();
+	sz file_clips = file_count(path);
 	test::@check(file_clips > 0, "the humanoid fixture should carry clips");
 
 	rig::TriMesh mesh = rig::load_gltf(mem, path)!!;
@@ -546,12 +550,17 @@ fn void renaming_an_authored_clip_in_the_browser_renames_its_binding() @test
 	test::eq(shown_current(&app, "Fresh"), (usz)0);
 }
 
-// The number of animations a glb on disk carries.
+// The number of clips a glb on disk carries, excluding its rest clip.
 fn sz file_count(String path)
 {
 	gltf::GltfStream stream = gltf::open(path, mem)!!;
 	defer stream.close();
-	return stream.gltf.animations.len();
+	sz count = 0;
+	for (usz i = 0; i < (usz)stream.gltf.animations.len(); i++)
+	{
+		if (!crig::is_rest_clip(&stream, i)) count++;
+	}
+	return count;
 }
 
 

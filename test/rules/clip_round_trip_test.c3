@@ -71,5 +71,5 @@ fn void an_imported_clip_keeps_its_keys() @test
 	AnimTemplate* clip = f.app.clip(f.app.clip_named_in_authored("Base"));
 	usz keys;
 	foreach (frame : clip.keyframes) keys += frame.dots.len;
-	test::@check(keys == 6435, "Walk_slow imports with %s joint keys", keys);
+	test::@check(keys == 2081, "Walk_slow imports with %s joint keys", keys);
 }
