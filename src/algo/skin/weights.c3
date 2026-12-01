@@ -241,7 +241,7 @@ fn StrayIsland[] find_stray_islands(Allocator allocator, rig::TriMesh* geometry,
 		point[c] = geometry.positions[v];
 		float sum = 0.0f;
 		for (usz b = 0; b < bones; b++) sum += painted[v * bones + b];
-		if (sum <= 0.0f) continue;
+		if (sum <= UNUSED_TOTAL) continue;
 		for (usz b = 0; b < bones; b++) share[c * bones + b] = painted[v * bones + b] / sum;
 	}
 
@@ -411,8 +411,12 @@ fn WeightSurvey survey_of(Allocator allocator, rig::MeshShells* shells, RigView*
 		// normalisation `falloff_tints` paints and `sparsify_weights` writes.
 		float sum;
 		sz owner = row_owner(dense[base:bones], &sum);
-		if (sum <= UNUSED_TOTAL) unused++;
-		if (sum <= 0.0f || owner < 0) continue;
+		if (sum <= UNUSED_TOTAL)
+		{
+			unused++;
+			continue;
+		}
+		if (owner < 0) continue;
 		usz best = (usz)owner;
 		stakes[best].owns++;
 
@@ -473,4 +477,123 @@ fn WeightSurvey survey_of(Allocator allocator, rig::MeshShells* shells, RigView*
 		.stakes = stakes,
 		.shared = shared,
 	};
+}
+
+<*
+ Fill every unused vertex (`sum <= UNUSED_TOTAL`) in `weights` from its used
+ welded neighbours in a wavefront, isolating sibling chains (`rig::isolate_chains`)
+ so webbing vertices between fingers never blend two fingers. Completely unused
+ components fall back to `automatic` when provided.
+
+ @param [&in] around : "Welded vertex adjacency for the mesh"
+ @param [in] parents : "Skeleton parent indices, one per bone"
+ @param [inout] weights : "vertices * bones weight matrix, filled in place"
+ @param [in] automatic : "Automatic bind fallback, same shape or empty"
+ @return "How many unused vertices were filled"
+*>
+fn usz fill_unused_weights(rig::MeshAdjacency* around, int[] parents, float[] weights, float[] automatic = {})
+{
+	usz vertices = around.vertices();
+	usz bones = parents.len;
+	usz classes = around.classes();
+	if (vertices == 0 || bones == 0 || classes == 0 || weights.len < vertices * bones) return 0;
+
+	bool any_unused = false;
+	for (usz v = 0; v < vertices; v++)
+	{
+		if (unused_row(weights[v * bones:bones]))
+		{
+			any_unused = true;
+			break;
+		}
+	}
+	if (!any_unused) return 0;
+
+	bool[] needs_fill = alloc::new_array(mem, bool, (sz)vertices);
+	defer alloc::free(mem, needs_fill);
+	bool[] used = alloc::new_array(mem, bool, (sz)classes);
+	defer alloc::free(mem, used);
+	float[] class_row = alloc::new_array(mem, float, (sz)(classes * bones));
+	defer alloc::free(mem, class_row);
+
+	for (usz v = 0; v < vertices; v++)
+	{
+		float[] row = weights[v * bones:bones];
+		if (unused_row(row))
+		{
+			needs_fill[v] = true;
+			continue;
+		}
+		uint c = around.class_of[v];
+		if (!used[c])
+		{
+			share_row(row, class_row[(usz)c * bones:bones]);
+			used[c] = true;
+		}
+	}
+
+	// Wavefront from used welded neighbours inward, chain-isolated per wave so
+	// an unused vertex between sibling fingers never blends both fingers.
+	uint[] wave_ids = alloc::new_array(mem, uint, (sz)classes);
+	defer alloc::free(mem, wave_ids);
+	float[] wave_buf = alloc::new_array(mem, float, (sz)(classes * bones));
+	defer alloc::free(mem, wave_buf);
+	while (true)
+	{
+		usz found = 0;
+		for (usz c = 0; c < classes; c++)
+		{
+			if (used[c]) continue;
+			float[] dst = wave_buf[found * bones:bones];
+			dst[..] = 0.0f;
+			usz donors = 0;
+			foreach (n : around.around(c))
+			{
+				if (!used[n]) continue;
+				donors++;
+				for (usz b = 0; b < bones; b++) dst[b] += class_row[(usz)n * bones + b];
+			}
+			if (donors == 0) continue;
+			wave_ids[found++] = (uint)c;
+		}
+		if (found == 0) break;
+
+		rig::isolate_chains(mem, wave_buf[:found * bones], parents);
+		bool progressed = false;
+		for (usz i = 0; i < found; i++)
+		{
+			usz c = (usz)wave_ids[i];
+			share_row(wave_buf[i * bones:bones], class_row[c * bones:bones]);
+			if (unused_row(class_row[c * bones:bones])) continue;
+			used[c] = true;
+			progressed = true;
+		}
+		if (!progressed) break;
+	}
+
+	// Disconnected components with no used vertex fall back to the automatic bind.
+	if (automatic.len >= vertices * bones)
+	{
+		for (usz c = 0; c < classes; c++)
+		{
+			if (used[c]) continue;
+			usz v = (usz)around.first[c];
+			if (v >= vertices) continue;
+			float[] auto_row = automatic[v * bones:bones];
+			if (unused_row(auto_row)) continue;
+			share_row(auto_row, class_row[c * bones:bones]);
+			used[c] = true;
+		}
+	}
+
+	usz filled = 0;
+	for (usz v = 0; v < vertices; v++)
+	{
+		if (!needs_fill[v]) continue;
+		uint c = around.class_of[v];
+		if (!used[c]) continue;
+		weights[v * bones:bones] = class_row[(usz)c * bones:bones];
+		filled++;
+	}
+	return filled;
 }

@@ -413,7 +413,7 @@ fn void the_card_fixes_weights_in_one_click() @test
 	test::@check(fixture.in_tree(crig::WEIGHTS_FIX_ID), "the card hid the fix with no joint picked");
 	fixture.click(fixture.center_of(crig::WEIGHTS_FIX_ID)!!);
 	String said = fixture.ui.find_id(crig::WEIGHTS_CLEAN_ID)!!.widget_as(Label).text;
-	test::@check(said.starts_with("No strays or tears"), "a clean cube reads \"%s\"", said);
+	test::@check(said.starts_with("No strays, tears"), "a clean cube reads \"%s\"", said);
 	fixture.app.selected = picked;
 	fixture.feed(VIEWPORT_CENTER);
 
@@ -430,9 +430,19 @@ fn void the_card_fixes_weights_in_one_click() @test
 
 	fixture.click(fixture.center_of(crig::WEIGHTS_FIX_ID)!!);
 	said = fixture.ui.find_id(crig::WEIGHTS_CLEAN_ID)!!.widget_as(Label).text;
-	test::@check(said.starts_with("No strays or tears"), "after the fix the card reads \"%s\"", said);
+	test::@check(said.starts_with("No strays, tears"), "after the fix the card reads \"%s\"", said);
 	test::@check(fixture.app.tears_current() && fixture.app.tears.len == 0, "the tear is still there");
 	test::@check(!fixture.in_tree(crig::WEIGHTS_TEARS_ID), "the card still lists a tear");
+
+	// Empty corner 1 on every dot so it becomes unused: the card warns, Fix weights re-attaches it.
+	uint[1] empty = { 1 };
+	foreach (dot : fixture.app.doc.dots.array_view()) fixture.app.set_weight_vertices(empty[..], dot.id, 0.0f);
+	fixture.app.rebind_tints();
+	fixture.feed(VIEWPORT_CENTER);
+	test::@check(fixture.in_tree(crig::WEIGHTS_UNUSED_ID), "the card did not flag an unused vertex");
+	fixture.click(fixture.center_of(crig::WEIGHTS_FIX_ID)!!);
+	test::@check(!fixture.in_tree(crig::WEIGHTS_UNUSED_ID), "Fix weights left an unused vertex");
+	test::@check(fixture.in_tree(crig::WEIGHTS_CLEAN_ID), "the card did not return to clean after fixing unused");
 }
 
 <*

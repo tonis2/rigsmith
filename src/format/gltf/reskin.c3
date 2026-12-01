@@ -66,6 +66,7 @@
 module gltf_edit;
 
 import gltf;
+import rig;
 import std::collections::list;
 
 
@@ -443,7 +444,7 @@ fn void? reskin_glb(Allocator allocator, String path, Reskin input)
 
 	// --- the bytes ---------------------------------------------------------
 
-	gltf::SkinBinding binding = gltf::sparsify_weights(
+	gltf::SkinBinding binding = rig::sparsify_skin(
 		allocator, input.weights, input.vertices, bones,
 		input.influences == 0 ? 4 : input.influences)!;
 	defer binding.free(allocator);

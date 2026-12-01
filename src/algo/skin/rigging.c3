@@ -331,7 +331,11 @@ fn uint[] vertex_tints(Allocator allocator, float[] dense, usz vertices, usz bon
 		tints[..] = 0;
 		return tints;
 	}
-	for (usz v = 0; v < vertices; v++) tints[v] = joint_tint(strongest_joint(dense[v * bones:bones]));
+	for (usz v = 0; v < vertices; v++)
+	{
+		float[] row = dense[v * bones:bones];
+		tints[v] = joint_tint(unused_row(row) ? 0 : strongest_joint(row));
+	}
 	return tints;
 }
 

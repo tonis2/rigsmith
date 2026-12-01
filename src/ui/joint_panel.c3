@@ -72,6 +72,7 @@ const String WEIGHTS_KNUCKLE_ID = "weights-knuckle";
 const String WEIGHTS_FIX_ID = "weights-fix";
 const String WEIGHTS_STRAYS_ID = "weights-strays";
 const String WEIGHTS_TEARS_ID = "weights-tears";
+const String WEIGHTS_UNUSED_ID = "weights-unused";
 const String WEIGHTS_CLEAN_ID = "weights-clean";
 
 // The Part selector's rows, in `AreaPart` order.
@@ -281,6 +282,7 @@ struct JointPanelSnapshot
 	bool strays_current;
 	uint tears_generation;
 	bool tears_current;
+	usz unused_count;
 }
 
 fn JointPanelSnapshot joint_panel_snapshot(AppState* app) @private
@@ -326,6 +328,7 @@ fn JointPanelSnapshot joint_panel_snapshot(AppState* app) @private
 		.strays_current = app.strays_current(),
 		.tears_generation = app.tears_generation,
 		.tears_current = app.tears_current(),
+		.unused_count = app.unused_count,
 	};
 }
 
@@ -337,6 +340,7 @@ struct JointPanel (Widget)
 	char[96] follow_label;
 	char[320] strays_text; // the Weights card's stray line, likewise
 	char[320] tears_text; // and its tear line
+	char[128] unused_text; // and its unused-vertex line
 	char[96] weights_title; // "Weights · joint", likewise
 	char[96] grip_note; // "Held on wrist_R", likewise
 }
@@ -944,6 +948,7 @@ fn void JointPanel.build_weights_tab(&self, AppState* app, JointCard* card)
 				}
 				bool strays_left = app.strays_current() && app.strays.len > 0;
 				bool tears_left = app.tears_current() && app.tears.len > 0;
+				bool unused_left = app.unused_count > 0;
 				if (strays_left)
 				{
 					@node((Label) { .text = strays_readout(app, &self.strays_text),
@@ -954,9 +959,14 @@ fn void JointPanel.build_weights_tab(&self, AppState* app, JointCard* card)
 					@node((Label) { .text = tears_readout(app, &self.tears_text),
 						.size = 12.0f, .color = TEXT_DIM, .overflow = WRAP }).with_id(WEIGHTS_TEARS_ID);
 				}
-				if (app.strays_current() && app.tears_current() && !strays_left && !tears_left)
+				if (unused_left)
 				{
-					@node((Label) { .text = "No strays or tears.",
+					@node((Label) { .text = unused_readout(app, &self.unused_text),
+						.size = 12.0f, .color = TEXT_DIM, .overflow = WRAP }).with_id(WEIGHTS_UNUSED_ID);
+				}
+				if (app.strays_current() && app.tears_current() && !strays_left && !tears_left && !unused_left)
+				{
+					@node((Label) { .text = "No strays, tears or unused vertices.",
 						.size = 12.0f, .color = TEXT_DIM, .overflow = WRAP }).with_id(WEIGHTS_CLEAN_ID);
 				}
 			};
@@ -1730,13 +1740,21 @@ fn String tears_readout(AppState* app, char[] buffer) @private
 	return string::bformat(buffer, "%s", text.str_view());
 }
 
+// Unused vertices found in the mesh: click Fix weights to re-attach, or magenta if left.
+fn String unused_readout(AppState* app, char[] buffer) @private
+{
+	String noun = app.unused_count == 1 ? "vertex" : "vertices";
+	String tail = app.show_unused ? "marked magenta" : "click Fix weights";
+	return string::bformat(buffer, "%d unused %s — %s", app.unused_count, noun, tail);
+}
+
 // The whole model's, not the joint's, so the card shows it with no joint too.
 fn void weights_fix_icon() @private
 {
 	@tree((Row) { .gap = CARD_ICON_GAP, .cross_align = CENTER })
 	{
 		@card_icon(FIX_WEIGHTS_GLYPH,
-			"Fix weights — check every joint for tears and strays and fix them. What can't be fixed shows red. One undo step",
+			"Fix weights — check every joint for tears, strays and unused vertices and fix them. What can't be fixed shows on the mesh. One undo step",
 			&weights_fix_pressed, COMMIT).with_id(WEIGHTS_FIX_ID);
 	};
 }

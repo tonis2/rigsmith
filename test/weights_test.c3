@@ -3659,3 +3659,92 @@ fn void what_fix_weights_leaves_shows_on_the_mesh() @test
 	app.fix_weights();
 	test::@check(app.tint_mode == FALLOFF, "the fix swapped the view that was up");
 }
+
+<*
+ Brush Add leaves any unheld joint that only had zero or noise (<= UNUSED_TOTAL)
+ on the painted vertex unheld, instead of rescaling a crumb and locking that joint.
+*>
+fn void brush_add_leaves_noise_columns_unheld() @test
+{
+	List{Vec3} positions;
+	positions.init(mem);
+	defer positions.free();
+	List{uint} indices;
+	indices.init(mem);
+	defer indices.free();
+	grid_into(&positions, &indices, { 0, 0, 0 }, 2.0f, 9);
+
+	crig::AppState app = crig::new_app({ .positions = positions.array_view(), .indices = indices.array_view() });
+	defer app.free();
+	uint root = app.doc.add_dot({ 0, 0.5f, 0.5f }, "wrist");
+	uint a = app.doc.add_dot({ -0.7f, -0.5f, 0.5f }, "finger_a");
+	uint b = app.doc.add_dot({ 0.7f, -0.5f, 0.5f }, "finger_b");
+	app.doc.connect(root, a);
+	app.doc.connect(root, b);
+
+	// Pick a vertex owned by finger_a (so sibling finger_b holds zero automatically).
+	uint target = 0;
+	bool found = false;
+	for (sz v = 0; v < positions.len(); v++)
+	{
+		if (weight_of(&app, (uint)v, a) > 0.3f && weight_of(&app, (uint)v, root) > 0.05f && weight_of(&app, (uint)v, b) <= crig::UNUSED_TOTAL)
+		{
+			target = (uint)v;
+			found = true;
+			break;
+		}
+	}
+	test::@check(found, "no vertex owned by finger_a with zero on sibling finger_b");
+
+	uint[1] hit = { target };
+	float[1] full = { 1.0f };
+	test::@check(!app.weights_held(b), "finger_b started held");
+	app.begin_stroke();
+	test::@check(app.brush_share(a, hit[..], 1.0f, full[..], 1.0f) > 0, "brush Add did nothing");
+	app.end_stroke();
+	test::@check(app.weights_held(a), "painted joint was not held");
+	test::@check(app.weights_held(root), "real co-holder root was not held");
+	test::@check(!app.weights_held(b), "brush Add on finger_a silently held sibling finger_b");
+}
+
+<*
+ Fix weights re-attaches unused vertices — both exact zero and crumb-only rows —
+ alongside tears and strays in a single undo step, and one undo brings them back.
+*>
+fn void fix_weights_reattaches_unused_vertices_in_one_undo() @test
+{
+	List{Vec3} positions;
+	positions.init(mem);
+	defer positions.free();
+	List{uint} indices;
+	indices.init(mem);
+	defer indices.free();
+	grid_into(&positions, &indices, { 0, 0, 0 }, 2.0f, 9);
+
+	crig::AppState app = crig::new_app({ .positions = positions.array_view(), .indices = indices.array_view() });
+	defer app.free();
+	uint b = app.doc.add_dot({ 0, 0.5f, 0.5f }, "B");
+	uint k = app.doc.add_dot({ 0, -1, 0.5f }, "K");
+	app.doc.connect(b, k);
+	uint[] every = alloc::new_array(mem, uint, positions.len());
+	defer alloc::free(mem, every);
+	foreach (v, &vertex : every) *vertex = (uint)v;
+	assign(&app, every[18..], b);
+	assign(&app, every[:18], k);
+
+	// Make vertex 40 exact zero (unused) and vertex 41 a 1e-12 crumb on K (also unused).
+	uint[2] hole = { 40, 41 };
+	app.set_weight_vertices(hole[..], b, 0.0f);
+	uint[1] crumb_v = { 41 };
+	app.set_weight_vertices(crumb_v[..], k, 1.0e-12f);
+	test::eq(app.count_unused(), (usz)2);
+
+	usz fixed = app.fix_weights();
+	test::eq(fixed, (usz)2);
+	test::eq(app.count_unused(), (usz)0);
+	test::@check(share_of(&app, 40, b) > 0.99f, "re-attached v40 went to B=%f", share_of(&app, 40, b));
+	test::@check(share_of(&app, 41, b) > 0.99f, "re-attached crumb v41 went to B=%f", share_of(&app, 41, b));
+
+	test::@check(app.undo(), "nothing to undo");
+	test::eq(app.count_unused(), (usz)2);
+}

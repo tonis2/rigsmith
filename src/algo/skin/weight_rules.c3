@@ -9,6 +9,8 @@
 *>
 module crig;
 
+import rig;
+
 <*
  The share below which a joint's hold on a vertex is not worth reporting: what
  the views, `get_weights` and the readouts count from.
@@ -57,7 +59,7 @@ const float STRAY_REST_FLOOR = 0.01f;
  this is the case where there is none. Nothing hands an unused vertex to anyone
  — the Unused view marks it so the user can.
 *>
-const float UNUSED_TOTAL = 1e-6f;
+const float UNUSED_TOTAL = rig::UNUSED_WEIGHT_FLOOR;
 
 // Two layers within this much of the model's height are joined surfaces.
 const float JOIN_GAP = 0.015f;

@@ -84,6 +84,7 @@ const String[2][*] EXCUSED @local = {
 	{ "apply_plan", "needs a pack with a body; plan_limits_test covers it" },
 	{ "fix_strays", "needs a rig with strays; weights_test covers it" },
 	{ "fix_tears", "needs a rig with tears; weights_test covers it" },
+	{ "fix_unused", "needs a rig with unused vertices; weights_test covers it" },
 	{ "solve_targets", "answers a pose; it edits nothing" },
 	{ "build_body", "builds a mesh, which the document doesn't hold" },
 	{ "close_loop", "needs a clip with an open seam; mcp_test covers it" },

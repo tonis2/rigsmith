@@ -709,10 +709,86 @@ fn void AppState.drop_strays(&self)
 // Whether the last survey still describes the bind: nothing has been edited since.
 fn bool AppState.strays_current(&self) => self.strays_checked && self.strays_revision == self.undo_stack.revision;
 
+// Count vertices no joint holds (`UNUSED_TOTAL`) and refresh `unused_count`.
+fn usz AppState.count_unused(&self)
+{
+	self.unused_count = 0;
+	RigView? opened = self.open_rig(mem);
+	if (catch opened) return 0;
+	RigView view = opened;
+	defer view.free(mem);
+	float[] painted = self.weights(mem, &view);
+	defer if (painted.len > 0) alloc::free(mem, painted);
+	self.unused_count = unused_rows(painted, view.len());
+	return self.unused_count;
+}
+
+<*
+ Re-attach every unused vertex (`sum <= UNUSED_TOTAL`) from its used welded
+ neighbours (chain-isolated), falling back to the automatic bind for completely
+ unused pieces, as one undo step.
+
+ @param commit : `Close the undo group — false when another fix joins this step.`
+ @return `How many vertices were re-attached.`
+*>
+fn usz AppState.fix_unused(&self, bool commit = true)
+{
+	usz count = self.geometry.positions.len;
+	rig::MeshAdjacency* around = self.adjacency_for();
+	if (count == 0 || around.vertices() != count) return 0;
+	self.flush_edges();
+
+	RigView? opened = self.open_rig(mem);
+	if (catch opened) return 0;
+	RigView view = opened;
+	defer view.free(mem);
+	usz bones = view.len();
+	float[] painted = self.weights(mem, &view);
+	defer if (painted.len > 0) alloc::free(mem, painted);
+	if (bones == 0 || painted.len < count * bones) return 0;
+	if (unused_rows(painted, bones) == 0) return 0;
+
+	float[] automatic = self.weights(mem, &view, AUTOMATIC);
+	defer if (automatic.len > 0) alloc::free(mem, automatic);
+
+	float[] target = alloc::new_array(mem, float, (sz)(count * bones));
+	defer alloc::free(mem, target);
+	target[..] = painted[:count * bones];
+	usz filled = fill_unused_weights(around, view.skeleton.parents, target, automatic);
+	if (filled == 0) return 0;
+
+	float[] column = alloc::new_array(mem, float, (sz)count);
+	defer alloc::free(mem, column);
+	usz written = 0;
+	for (usz j = 0; j < bones; j++)
+	{
+		bool differs = false;
+		for (usz v = 0; v < count; v++)
+		{
+			float before = painted[v * bones + j];
+			float after = target[v * bones + j];
+			// Leave sub-threshold crumbs untouched when going to 0 so unrelated
+			// joints are not held and 0 is not carried onto layers underneath.
+			if (after == 0.0f && before <= UNUSED_TOTAL)
+			{
+				column[v] = before;
+				continue;
+			}
+			column[v] = after;
+			if (after != before) differs = true;
+		}
+		if (differs) written += self.replace_column(&view, view.dot_ids[j], column, commit: false);
+	}
+	if (written == 0) return 0;
+	if (commit) self.undo_stack.commit();
+	return filled;
+}
+
 <*
  Check every joint and fix what it finds, as one undo step, then survey again so
- the card lists what is left. Tears close first: the stray survey reads one copy
- of a point, so a stray on the other only shows once the copies agree.
+ the card lists what is left. Tears close first so stray detection sees agreed
+ seam copies; strays go before unused vertices are filled so a neighbour flood
+ never copies a stray onto an unused vertex.
 
  @return `How many vertices changed.`
 *>
@@ -725,21 +801,31 @@ fn usz AppState.fix_weights(&self)
 
 	StrayIsland[] strays = self.stray_islands(mem);
 	defer free_strays(mem, strays);
-	usz changed = closed + self.fix_strays(strays, commit: false);
+	usz stripped = self.fix_strays(strays, commit: false);
+
+	usz unused_before = self.count_unused();
+	usz attached = self.fix_unused(commit: false);
+
+	usz changed = closed + stripped + attached;
 	if (changed > 0) self.undo_stack.commit();
 
 	usz left = self.find_tears() + self.find_strays();
-	// The red only paints over a weight view.
+	usz unused_left = self.count_unused();
+	// The red only paints over a weight view; magenta needs the Unused overlay.
 	if (left > 0 && !self.tinting()) self.show_tint(TERRITORY);
-	if (tears.len + strays.len == 0)
+	if (unused_left > 0 && !self.show_unused) self.toggle_unused();
+	if (tears.len + strays.len + unused_before == 0)
 	{
-		self.@notice("no strays or tears");
+		self.@notice("no strays, tears or unused vertices");
 		return 0;
 	}
 	DString said = dstring::temp();
-	said.appendf("found %d %s, %d %s · changed %d %s", tears.len, tears.len == 1 ? "tear" : "tears",
-		strays.len, strays.len == 1 ? "stray" : "strays", changed, changed == 1 ? "vertex" : "vertices");
+	said.appendf("found %d %s, %d %s", tears.len, tears.len == 1 ? "tear" : "tears",
+		strays.len, strays.len == 1 ? "stray" : "strays");
+	if (unused_before > 0) said.appendf(", %d unused", unused_before);
+	said.appendf(" · changed %d %s", changed, changed == 1 ? "vertex" : "vertices");
 	if (left > 0) said.appendf(" · %d left, marked red", left);
+	if (unused_left > 0) said.appendf(" · %d unused left, marked magenta", unused_left);
 	self.@notice("%s", said.str_view());
 	return changed;
 }

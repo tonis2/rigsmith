@@ -330,11 +330,9 @@ fn float smooth_between(float low, float high, float x) @private
  digits', is handed out again by the planes of the finger the vertex is nearest
  (`weights`). Only as much is taken *from* the fork as the binder already trusted
  that finger with (`DIGIT_TRUST_LOW`), and the result is blended in by how much
- of the row the digits hold (`DIGIT_GATE_LOW`). A digit the planes give nothing
- keeps `SIBLING_LEAK` of what it held, as `isolate_chains` leaves another
- finger, so a brush can still paint it back — and in proportion rather than at
- one level, so the leaks keep the binder's order and the cut to the strongest
- four never has a tie to break differently from one pass to the next.
+ of the row the digits hold (`DIGIT_GATE_LOW`). Digits the planes give nothing
+ are zeroed outright so later brush strokes never rescale and lock unrelated
+ finger joints.
 
  A row it re-blends comes back as shares summing to one; a row it leaves alone
  is left exactly as it was.
@@ -396,11 +394,8 @@ fn bool DigitBands.band_row(&self, float[] row, Vec3 p, float blend)
 			DigitChain other = self.chains[c];
 			for (usz k = 0; k < other.count; k++)
 			{
-				// What the planes give nothing keeps a leak of what it held, in
-				// proportion, so two joints never tie at a leak the binder told apart.
 				usz joint = self.joints[other.first + k];
-				float want = row[joint] * SIBLING_LEAK;
-				if (c == chosen && spread > 0.0f) want = math::max(rest * along[1 + k] / spread, want);
+				float want = c == chosen && spread > 0.0f ? rest * along[1 + k] / spread : 0.0f;
 				row[joint] += (want - row[joint]) * gate;
 			}
 		}

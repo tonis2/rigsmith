@@ -34,7 +34,7 @@ fn SkinStretch[] AppState.clip_skin_faults(&self, Allocator allocator, RigView* 
 	float[] dense = self.weights(mem, view);
 	defer if (dense.len > 0) alloc::free(mem, dense);
 	if (dense.len == 0) return {};
-	gltf::SkinBinding? bound = gltf::sparsify_weights(mem, dense, vertices, view.len(), SKIN_INFLUENCES);
+	gltf::SkinBinding? bound = rig::sparsify_skin(mem, dense, vertices, view.len(), SKIN_INFLUENCES);
 	if (catch bound) return {};
 	gltf::SkinBinding binding = bound;
 	defer binding.free(mem);

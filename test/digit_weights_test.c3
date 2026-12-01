@@ -447,11 +447,10 @@ fn void the_middle_of_a_segment_is_its_own_joints() @test
 
 <*
  At a knuckle the two joints either side share the vertex and no third joint does:
- the fork and the next knuckle down are a whole ramp away, and the other finger
- keeps only the leak a brush can lift — never nothing.
+ the fork, the next knuckle down and the other finger hold nothing.
 
- *Re-introduce:* spread a knuckle over the whole chain, or zero the other finger,
- and a third joint holds the knuckle or the leak is gone.
+ *Re-introduce:* spread a knuckle over the whole chain, or leave a sibling leak
+ on the other finger, and a third joint holds the knuckle.
 *>
 fn void a_knuckle_holds_only_its_two_joints() @test
 {
@@ -463,7 +462,7 @@ fn void a_knuckle_holds_only_its_two_joints() @test
 		"the knuckle went %f / %f", row[BAND_A1], row[BAND_A2]);
 	test::@check(row[BAND_WRIST] < 1.0e-6f && row[BAND_A3] < 1.0e-4f, "a third joint holds the knuckle: wrist %f, tip %f",
 		row[BAND_WRIST], row[BAND_A3]);
-	test::@check(row[BAND_B1] > 0.0f && row[BAND_B1] < 1.0e-4f, "the other finger holds %f", row[BAND_B1]);
+	test::eq(row[BAND_B1], 0.0f);
 }
 
 <*

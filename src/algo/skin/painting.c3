@@ -184,7 +184,7 @@ fn void share_row(float[] weights, float[] row)
 {
 	float sum = 0.0f;
 	foreach (weight : weights) sum += weight;
-	foreach (b, weight : weights) row[b] = sum > 0.0f ? weight / sum : 0.0f;
+	foreach (b, weight : weights) row[b] = sum > UNUSED_TOTAL ? weight / sum : 0.0f;
 }
 
 // How far past the circle's own radius, in the model, a vertex may sit from the
@@ -331,19 +331,32 @@ fn BrushRow brush_row(float[] row, usz joint, bool adds, float share, float pull
 
 	if (adds)
 	{
-		// Nobody holds it, or the joint alone: any weight of it is the whole vertex.
-		if (others <= UNUSED_TOTAL)
+		// Only real holders (> UNUSED_TOTAL) make room; sub-threshold noise is
+		// left untouched so a brush stroke never silently holds unrelated joints.
+		float others_used = 0.0f;
+		foreach (usz b, weight : row) if (b != joint && weight > UNUSED_TOTAL) others_used += weight;
+		if (others_used <= UNUSED_TOTAL)
 		{
 			if (own > UNUSED_TOTAL) return SAME;
-			row[..] = 0.0f;
 			row[joint] = 1.0f;
 			return CHANGED;
 		}
-		if (now >= share - UNUSED_TOTAL) return SAME;
-		float want = pull >= 1.0f ? share : now + (share - now) * pull;
+		float used_now = own / (own + others_used);
+		if (used_now >= share - UNUSED_TOTAL) return SAME;
+		float want = pull >= 1.0f ? share : used_now + (share - used_now) * pull;
 		if (math::abs(want - share) <= UNUSED_TOTAL) want = share;
-		float scale = (1.0f - want) / others;
-		foreach (usz b, &weight : row) *weight = b == joint ? want : *weight * scale;
+		float scale = (1.0f - want) / others_used;
+		foreach (usz b, &weight : row)
+		{
+			if (b == joint)
+			{
+				*weight = want;
+			}
+			else if (*weight > UNUSED_TOTAL)
+			{
+				*weight *= scale;
+			}
+		}
 		return CHANGED;
 	}
 

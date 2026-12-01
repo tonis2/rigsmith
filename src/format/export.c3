@@ -260,8 +260,8 @@ fn void? export_pack_glb(
 			: rig::bind_geometric(allocator, mesh.positions, skeleton.joints,
 				skeleton.parents);
 		defer if (!predicted) alloc::free(allocator, weights);
-		gltf::SkinBinding binding = gltf::sparsify_weights(allocator, weights,
-			mesh.positions.len, joints, 4)!;
+		gltf::SkinBinding binding = rig::sparsify_skin(allocator, weights,
+			mesh.positions.len, joints, 4, predicted ? UNUSED_TOTAL : 0.0f)!;
 		defer binding.free(allocator);
 		generated = write_target_physical_bodies(allocator, &builder, mesh,
 			skeleton, names, binding, constraints, existing_physics: physics);
@@ -371,7 +371,8 @@ fn void? export_rigged_animated_glb(
 		: rig::bind_geometric(allocator, mesh.positions, skeleton.joints, skeleton.parents);
 	defer if (!predicted) alloc::free(allocator, weights);
 
-	gltf::SkinBinding binding = gltf::sparsify_weights(allocator, weights, mesh.positions.len, joints, influences)!;
+	gltf::SkinBinding binding = rig::sparsify_skin(allocator, weights, mesh.positions.len, joints, influences,
+		predicted ? UNUSED_TOTAL : 0.0f)!;
 	defer binding.free(allocator);
 
 	gltf::GltfBuilder builder = gltf::builder(allocator);
@@ -1556,7 +1557,8 @@ fn void? export_scene_glb(
 			? c.skin
 			: rig::bind_geometric(allocator, c.mesh.positions, c.skeleton.joints, c.skeleton.parents);
 		defer if (!predicted) alloc::free(allocator, weights);
-		gltf::SkinBinding binding = gltf::sparsify_weights(allocator, weights, c.mesh.positions.len, joints, 4)!;
+		gltf::SkinBinding binding = rig::sparsify_skin(allocator, weights, c.mesh.positions.len, joints, 4,
+			predicted ? UNUSED_TOTAL : 0.0f)!;
 		defer binding.free(allocator);
 
 		AttributeList attributes;

@@ -1,15 +1,15 @@
 # Weights
 
 ## An edit to one joint never changes another
-- **Rule:** a joint follows the automatic bind until it is edited. Then it holds its own column. No tool rescales or re-derives another joint's weights, except the brush's Add: it paints the joint to the share its strength names and scales the other joints on that vertex down to make room. Nothing ever raises another joint.
-- **Why:** predictability. In the owner's words (2026-10-23): "I don't like rigsmith forcing its automatic changes once I try to edit certain joints". The brush exception (2026-11-07): painting head over a face the body held stopped at 50%; "If I paint 100% with weight paint while face is selected, I think rigsmith should automatically remove weight from body joint at that place."
-- **Tests:** `an_edit_to_one_joint_never_changes_another` in `test/rules/weight_rules_test.c3`; `held_weights_test.c3`; `the_brush_paints_a_joint_to_the_share_its_strength_names` in `weights_test.c3`.
+- **Rule:** a joint follows the automatic bind until it is edited. Then it holds its own column. No tool rescales or re-derives another joint's weights, except the brush's Add: it paints the joint to the share its strength names and scales the other joints on that vertex down to make room. Nothing ever raises another joint. A joint holding at most `UNUSED_TOTAL` on a painted vertex is noise, not a holder — brush Add leaves it untouched so it is not silently held. Sibling chains (neighbouring fingers) keep zero weight in automatic binds rather than a `SIBLING_LEAK` crumb.
+- **Why:** predictability. In the owner's words (2026-10-23): "I don't like rigsmith forcing its automatic changes once I try to edit certain joints". The brush exception (2026-11-07): painting head over a face the body held stopped at 50%; "If I paint 100% with weight paint while face is selected, I think rigsmith should automatically remove weight from body joint at that place." Leaving noise columns untouched (2026-12-01): a single brush Add on one hand joint rescaled `1e-12` sibling crumbs on every finger and silently held all 44 arm and hand joints.
+- **Tests:** `an_edit_to_one_joint_never_changes_another` in `test/rules/weight_rules_test.c3`; `held_weights_test.c3`; `the_brush_paints_a_joint_to_the_share_its_strength_names` and `brush_add_leaves_noise_columns_unheld` in `weights_test.c3`; `a_knuckle_holds_only_its_two_joints` in `digit_weights_test.c3`.
 - **Tried and rejected:** handing weight to neighbours when a joint is taken off (`others_of`, `field_row`, `restate_share`). Keeping every vertex owned. Make rigid and Smooth weights wrote several columns and were deleted on 2026-10-26.
 
 ## Rows need not sum to 1
-- **Rule:** a row summing to about 0 is an unused vertex (`UNUSED_TOTAL`), shown by the Unused overlay. Nothing fills it in.
-- **Why:** follows from the rule above; filling it would move another joint.
-- **Tests:** `unused_weights_test.c3`.
+- **Rule:** a row summing to at most `UNUSED_TOTAL` is an unused vertex, shown by the Unused overlay. Editing never fills it in automatically; only an explicit **Fix weights** (or `fix_unused`) repairs it. Every reader — views, survey, stray/tear checks, skinning and glTF export (`rig::sparsify_skin`) — treats rows summing to at most `UNUSED_TOTAL` identically as unused, so a `1e-12` crumb is never normalised to full weight on an unrelated joint.
+- **Why:** editing stays predictable when a joint is brushed off a vertex, while **Fix weights** catches unattached vertices that otherwise snap to the root (`hips`) as spikes in animation (2026-12-01: 22 hand vertices had zero or `1e-12` weights and caused 135× spikes while Fix weights said "No strays or tears").
+- **Tests:** `unused_weights_test.c3`; `test/algo/unused_fix_test.c3`; `weights_test.c3`.
 
 ## Removing the last joint leaves a vertex truly unused
 - **Rule:** a brush Remove on a vertex nobody else holds takes the joint off all the way, in one pass.
@@ -32,10 +32,10 @@
 - **Why:** seams alone (106 vertices) closed every visible hole in the run.
 - **Tried and rejected:** automatic layer repair. A cluster copy, a directional copy and a distance blend changed 600 to 1,400 vertices, and broke a belt strap, created spine strays, or never reached zero tears. Don't bring it back without a before and after on a scratch copy.
 
-## Tears close before strays
-- **Rule:** Fix weights closes tears first, then fixes strays, as one undo step. Paint a tear hands to a point far from the rest of its joint is a stray, so the same click takes it off.
-- **Why:** the stray survey reads one copy of a point, so a stray on the other copy only shows once the copies agree.
-- **Tests:** `a_stray_on_a_torn_point_goes_from_both_copies`, `one_fix_closes_tears_and_strays_in_one_undo` in `weights_test.c3`.
+## Tears close before strays, then unused vertices re-attach
+- **Rule:** Fix weights closes tears first, then fixes strays, then fills unused vertices (`sum <= UNUSED_TOTAL`), as one undo step. Each unused weld class takes the chain-isolated (`rig::isolate_chains`) average of its used welded neighbours in a wavefront, falling back to the automatic bind for a completely unused component. When Fix weights leaves any unused vertices, it turns on the Unused overlay.
+- **Why:** the stray survey reads one copy of a point, so a stray on the other copy only shows once tears close; removing strays before filling unused vertices stops a neighbour flood from copying a stray onto an unused vertex; isolating chains stops webbing vertices between two fingers from blending sibling fingers.
+- **Tests:** `a_stray_on_a_torn_point_goes_from_both_copies`, `one_fix_closes_tears_and_strays_in_one_undo`, `fix_weights_reattaches_unused_vertices_in_one_undo` in `weights_test.c3`; `test/algo/unused_fix_test.c3`.
 
 ## A stray fix never empties a vertex
 - **Rule:** a stray's joint stays on a vertex the rest of its row holds less than `STRAY_REST_FLOOR` of. The vertex stays listed. When Fix weights leaves anything, it turns on Weight preview, because the red only paints over a weight view.

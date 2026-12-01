@@ -656,21 +656,83 @@ fn void window_bind(float[] dense, float[] distances, usz bones, float[] bands)
 }
 
 <*
- What a sibling chain keeps of its weight on a vertex that is not its own, as a
- fraction of what it had.
-
- Not zero, and the reason is the brush: a hand correction is a multiplier, and a
- multiplier of nothing is nothing, so a bone zeroed here could never be painted
- back onto a vertex. At this size the leftover is a share of a hundred-thousandth
- — nothing a pose can show — and a correction that asks for the bone solves for
- the factor as it does for any other.
+ Minimum row total before a vertex counts as unused and falls back to joint 0
+ (the root) during skinning and export. Matches `crig::UNUSED_TOTAL`.
 *>
-const float SIBLING_LEAK = 1.0e-5f;
+const float UNUSED_WEIGHT_FLOOR = 1.0e-6f;
+
+<*
+ Reduce a dense `[vertices, bones]` weight matrix to at most `max_influences`
+ per vertex, treating any row whose positive weights sum to at most `floor` as
+ unused (root at weight 1) so sub-threshold crumbs never normalise to full
+ weight on an unrelated joint.
+
+ @param [&inout] allocator : "Where the returned binding's arrays are allocated"
+ @param [in] dense : "vertices * bones weights, vertex-major"
+ @param vertices : "Vertex count"
+ @param bones : "Bone count"
+ @param max_influences : "Kept per vertex, rounded up to a multiple of 4"
+ @param floor : "Row total at or below which the row is treated as unused"
+ @return? gltf::sparsify_weights!
+*>
+fn gltf::SkinBinding? sparsify_skin(
+    alloc::Allocator allocator,
+    float[] dense,
+    usz vertices,
+    usz bones,
+    uint max_influences = 4,
+    float floor = UNUSED_WEIGHT_FLOOR)
+{
+    gltf::SkinBinding binding = gltf::sparsify_weights(allocator, dense, vertices, bones, max_influences)!;
+    if (floor <= 0.0f || bones == 0) return binding;
+
+    uint slots = binding.slots;
+    for (usz v = 0; v < vertices; v++)
+    {
+        float[] row = dense[v * bones : bones];
+        float sum = 0.0f;
+        foreach (weight : row) if (weight > 0.0f) sum += weight;
+        if (sum > floor) continue;
+
+        usz base = v * slots;
+        binding.joints[base : slots] = 0;
+        binding.weights[base : slots] = 0.0f;
+        binding.weights[base] = 1.0f;
+    }
+    return binding;
+}
+
+<*
+ Zero rows whose positive weights sum to at most `floor` into a fresh copy, or
+ return an empty slice when no row carries sub-threshold crumbs.
+*>
+fn float[] scrub_unused_crumbs(alloc::Allocator allocator, float[] dense, usz bones, float floor = UNUSED_WEIGHT_FLOOR) @private
+{
+    if (bones == 0 || floor <= 0.0f || dense.len % bones != 0) return {};
+    bool dirty = false;
+    for (usz at = 0; at + bones <= dense.len; at += bones)
+    {
+        float sum = 0.0f;
+        foreach (w : dense[at : bones]) if (w > 0.0f) sum += w;
+        if (sum > 0.0f && sum <= floor) { dirty = true; break; }
+    }
+    if (!dirty) return {};
+
+    float[] clean = alloc::new_array(allocator, float, (sz)dense.len);
+    clean[..] = dense[..];
+    for (usz at = 0; at + bones <= clean.len; at += bones)
+    {
+        float sum = 0.0f;
+        foreach (w : clean[at : bones]) if (w > 0.0f) sum += w;
+        if (sum > 0.0f && sum <= floor) clean[at : bones] = 0.0f;
+    }
+    return clean;
+}
 
 <*
  Keep a vertex's weight inside its own chain: a vertex may be weighted to the
  bone that owns it, that bone's ancestors and that bone's direct children —
- and, to all intents, nothing else (see `SIBLING_LEAK`).
+ and nothing else.
 
  `bind_geodesic` measures distance through the body, but the body of a hand is
  five fingers a couple of voxels apart, so the flood and the straight-line near
@@ -745,7 +807,7 @@ fn void isolate_chains(alloc::Allocator allocator, float[] dense, int[] parents)
 
         for (usz b = 0; b < bones; b++)
         {
-            if (!related[owner * bones + b]) dense[base + b] *= SIBLING_LEAK;
+            if (!related[owner * bones + b]) dense[base + b] = 0.0f;
         }
     }
 }
@@ -1140,13 +1202,18 @@ fn void? export_rigged_glb(
         : bind_geometric(allocator, geometry.positions, joints, skeleton.parents);
     defer if (!predicted) alloc::free(allocator, fallback);
 
+    // Strip sub-threshold crumbs on unused rows so gltf::write_skinned_glb
+    // cannot normalise a 1e-12 residual to full weight on an unrelated joint.
+    float[] scrubbed = predicted ? scrub_unused_crumbs(allocator, skin, joints.len) : (float[]){};
+    defer if (scrubbed.len > 0) alloc::free(allocator, scrubbed);
+
     gltf::SkinnedMesh skinned = {
         .name = name,
         .positions = geometry.positions,
         .normals = geometry.normals,
         .indices = geometry.indices,
         .bones = bones,
-        .weights = predicted ? skin : fallback,
+        .weights = scrubbed.len > 0 ? scrubbed : (predicted ? skin : fallback),
         .max_influences = influences,
     };
 

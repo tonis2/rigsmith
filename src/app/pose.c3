@@ -137,7 +137,7 @@ fn bool AppState.rebind_skin(&self, RigView* view)
 	float[] dense = self.weights(mem, view);
 	defer if (dense.len > 0) alloc::free(mem, dense);
 
-	gltf::SkinBinding? bound = gltf::sparsify_weights(
+	gltf::SkinBinding? bound = rig::sparsify_skin(
 		mem, dense, self.geometry.positions.len, view.len(), SKIN_INFLUENCES);
 	if (catch bound) return false;
 

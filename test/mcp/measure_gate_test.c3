@@ -464,4 +464,15 @@ fn void fix_strays_and_fix_tears_answer_what_they_did() @test
 	test::@check((fixed.get_int("found") ?? -1) == 0, "the cube has tears");
 	test::@check((fixed.get_int("fixed") ?? -1) == 0, "fix_tears changed vertices on a clean cube");
 	test::@check((fixed.get_int("tear_count") ?? -1) == 0, "fix_tears lists tears left on a clean cube");
+
+	Object*? unused = f.call_tool("fix_unused", `{}`);
+	if (catch unused)
+	{
+		test::@check(false, "fix_unused answers");
+		return;
+	}
+	defer unused.free();
+	test::@check((unused.get_int("found") ?? -1) == 0, "the cube has unused vertices");
+	test::@check((unused.get_int("fixed") ?? -1) == 0, "fix_unused changed vertices on a clean cube");
+	test::@check((unused.get_int("unused") ?? -1) == 0, "fix_unused reports unused left on a clean cube");
 }

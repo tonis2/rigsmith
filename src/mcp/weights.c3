@@ -638,6 +638,21 @@ fn String? tool_fix_tears(Object* args, void* user_data, DString* detail) @priva
 	return out.copy_str(mem);
 }
 
+// fix_unused: re-attach every unused vertex (`sum <= UNUSED_TOTAL`), as one undo step.
+fn String? tool_fix_unused(Object* args, void* user_data, DString* detail) @private
+{
+	AppState* app = (AppState*)user_data;
+	usz found = app.count_unused();
+	usz fixed = app.fix_unused();
+	usz left = app.count_unused();
+	app.refresh_ui();
+
+	DString out = dstring::new(mem);
+	defer out.free();
+	out.appendf(`{"found":%d,"fixed":%d,"unused":%d}`, found, fixed, left);
+	return out.copy_str(mem);
+}
+
 <*
  What a pin call did, in `painted_json`'s voice: what was asked for, what was
  selected and what moved.
