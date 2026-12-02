@@ -7,7 +7,8 @@
  --mcp [port]          serve Rigsmith's tools on this port for this run (always on otherwise,
                        on the port in File > Settings — 8808 unless changed)
  --mcp-stdio [port]    relay stdin/stdout to a Rigsmith that is already serving
- --width <n>           the window's size in points
+ --headless            no window, GPU offscreen only — serve MCP until stopped
+ --width <n>           the window's (or headless target's) size in points
  --height <n>          the same, vertically
  --ui-scale <n>        how big the interface is drawn; remembered (default 1)
  --debug               validation layers and three's own @debug_log
@@ -55,8 +56,19 @@ import cui;
 import rig;
 import mcp;
 import c3w;
+import libc;
 import std::io;
+import std::thread;
 import std::time;
+
+// Set by SIGINT/SIGTERM in `--headless` so Ctrl+C exits cleanly instead of leaving a crash log.
+bool headless_stop_requested @local = false;
+
+fn void on_headless_stop(CInt signal) @local
+{
+	(void)signal;
+	headless_stop_requested = true;
+}
 
 <*
  The document, the workspace and everything the tools edit.
@@ -78,6 +90,7 @@ fn int main(String[] args)
 	String preset_name = "";
 	int port = 0;
 	bool relay_stdio = false;
+	bool headless = false;
 	uint width = 1280;
 	uint height = 720;
 	bool size_given = false;
@@ -96,6 +109,8 @@ fn int main(String[] args)
 				return 0;
 			case "--debug":
 				three::debugging = true;
+			case "--headless":
+				headless = true;
 			case "--preset":
 				if (i + 1 >= args.len)
 				{
@@ -205,7 +220,7 @@ fn int main(String[] args)
 	three::Engine* machine = mem::new(three::Engine);
 	defer mem::free(machine);
 	defer machine.close();
-	if (catch err = machine.open(width, height))
+	if (catch err = machine.open(width, height, headless: headless))
 	{
 		io::eprintfn("rigsmith: could not bring the engine up: %s", err);
 		return 1;
@@ -214,9 +229,12 @@ fn int main(String[] args)
 
 	three::Renderer* renderer = &machine.renderer;
 	c3w::Window* window = machine.viewer();
-	window.set_title("Rigsmith");
-	// Opens filling the screen, unless a size was asked for on the command line.
-	if (!size_given) window.maximize();
+	if (window != null)
+	{
+		window.set_title("Rigsmith");
+		// Opens filling the screen, unless a size was asked for on the command line.
+		if (!size_given) window.maximize();
+	}
 
 	// Empty until a file is read, which is the state crig runs in when it was
 	// started with no path.
@@ -318,12 +336,40 @@ fn int main(String[] args)
 	// On by default, from the config's port, because most runs are a double-click
 	// and never see a command line; `--mcp <port>` overrides it for this run
 	// without touching the config. Settings rebinds it live (`run_loop`).
+	// A headless run always serves MCP (falling back to 8808 if Settings set 0)
+	// and fails fast if the port is taken, since there is no window to use instead.
+	int listen_port = port > 0 ? port : app.config.mcp_port;
+	if (headless && listen_port <= 0) listen_port = DEFAULT_MCP_PORT;
 	mcp::Listener listener;
-	serve_mcp(&listener, window, port > 0 ? port : app.config.mcp_port);
+	serve_mcp(&listener, window, listen_port);
 	defer listener.stop();
 
-	// Last before the loop, so no startup notice replaces it.
-	show_last_crash(&app);
+	if (headless && app.mcp_serving_port == 0)
+	{
+		renderer.ui.set_root(null);
+		workspace = null;
+		app.free();
+		return 1;
+	}
+
+	if (headless)
+	{
+		headless_stop_requested = false;
+		libc::signal(libc::SIGINT, &on_headless_stop);
+		libc::signal(libc::SIGTERM, &on_headless_stop);
+		io::printn("     headless — ctrl-c to stop");
+		// Settle one offscreen layout/paint so `Viewport` bounds and `viewport_share`
+		// are populated before the first MCP `render` or `screenshot` arrives.
+		renderer.ui.feed({}, {}, "", 16.0f);
+		sync_scene(&app);
+		(void)renderer.render_offscreen();
+		sync_scene(&app);
+	}
+	else
+	{
+		// Last before the loop, so no startup notice replaces it.
+		show_last_crash(&app);
+	}
 
 	int code = run_loop(renderer, window, &runtime, &server, &listener);
 
@@ -378,7 +424,8 @@ fn void usage() @local
 	io::printn("  --preset <name>       fit a body plan: quadruped, biped or bird");
 	io::printn("  --mcp [port]          serve MCP on this port for this run (default: Settings' port, 8808)");
 	io::printn("  --mcp-stdio [port]    relay stdin/stdout to a Rigsmith that is already serving");
-	io::printn("  --width <n>           the window's size in points");
+	io::printn("  --headless            no window, GPU offscreen only — serve MCP until stopped");
+	io::printn("  --width <n>           the window's (or headless target's) size in points");
 	io::printn("  --height <n>          the same, vertically");
 	io::printn("  --ui-scale <n>        how big the interface is drawn, 0.5 to 3 — remembered");
 	io::printn("  --debug               validation layers and three's own log");
@@ -464,23 +511,41 @@ fn int run_loop(
 
 	while (true)
 	{
-		three::WindowFrame poll = three::drive_window(
-			renderer,
-			window,
-			&runtime.controls,
-			&keyboard,
-			&shown,
-			&hover,
-			since_start,
-			&last_frame_ns,
-			quiet,
-			&runtime.pointer
-		);
-		// Said in the terminal, because a window that just goes leaves nothing to go on.
-		if (poll.closed)
+		three::WindowFrame poll = {};
+		if (window != null)
 		{
-			io::printn("rigsmith: closing: the window was closed");
-			break;
+			poll = three::drive_window(
+				renderer,
+				window,
+				&runtime.controls,
+				&keyboard,
+				&shown,
+				&hover,
+				since_start,
+				&last_frame_ns,
+				quiet,
+				&runtime.pointer
+			);
+			// Said in the terminal, because a window that just goes leaves nothing to go on.
+			if (poll.closed)
+			{
+				io::printn("rigsmith: closing: the window was closed");
+				break;
+			}
+		}
+		else
+		{
+			if (headless_stop_requested)
+			{
+				io::printn("rigsmith: closing: stopped");
+				break;
+			}
+			long now_ns = (long)since_start.to_now();
+			float dt_ms = last_frame_ns > 0 ? (float)(now_ns - last_frame_ns) / 1_000_000.0f : 16.0f;
+			if (dt_ms > 100.0f) dt_ms = 100.0f;
+			last_frame_ns = now_ns;
+			// Drives AppRoot.update (capture/motion jobs, weight debounce, playback) with no window.
+			renderer.ui.feed({}, {}, "", dt_ms);
 		}
 
 		// A widget handler that asked for a new tree was held while cui was walking
@@ -507,6 +572,11 @@ fn int run_loop(
 			io::printn("rigsmith: closing: File › Quit");
 			break;
 		}
+		if (window == null && headless_stop_requested)
+		{
+			io::printn("rigsmith: closing: stopped");
+			break;
+		}
 		runtime.take_render_resize();
 
 		long elapsed_ns = (long)since_start.to_now();
@@ -519,7 +589,7 @@ fn int run_loop(
 		if (app.pending_open.len > 0) service_open(&app);
 		if (app.pending_add.len > 0) app.service_pending_add();
 		if (app.pending_scene.len > 0) app.service_pending_scene();
-		bool dropped = service_drops(&app, window);
+		bool dropped = window != null && service_drops(&app, window);
 		// A chunk of a capture's training set, or its reference picture: drawn
 		// with the stage renderer, so between frames as the MCP renders are.
 		app.service_capture();
@@ -534,15 +604,26 @@ fn int run_loop(
 		// Last, so a mesh opened this iteration reaches the device in the same one.
 		sync_scene(&app);
 
-		bool ui_idle = renderer.ui.idle();
-		bool? presented = renderer.frame();
-		if (catch err = presented)
+		if (window != null)
 		{
-			io::eprintfn("rigsmith: the frame could not be presented: %s", err);
-			return 1;
+			bool ui_idle = renderer.ui.idle();
+			bool? presented = renderer.frame();
+			if (catch err = presented)
+			{
+				io::eprintfn("rigsmith: the frame could not be presented: %s", err);
+				return 1;
+			}
+			quiet = presented && !runtime.is_animating() && !runtime.is_simulating()
+				&& !poll.camera_moved && handled == 0 && ui_idle && !level_working && !dropped;
 		}
-		quiet = presented && !runtime.is_animating() && !runtime.is_simulating()
-			&& !poll.camera_moved && handled == 0 && ui_idle && !level_working && !dropped;
+		else
+		{
+			bool rendering_poses = app.capture_job.running && app.capture_job.stage == RENDERING;
+			if (handled == 0 && !level_working && !rendering_poses)
+			{
+				(void)thread::sleep_ms(4);
+			}
+		}
 	}
 	return 0;
 }
@@ -561,7 +642,7 @@ fn void serve_mcp(mcp::Listener* listener, c3w::Window* window, int port) @local
 	app.mcp_port_busy = false;
 	if (port <= 0) return;
 
-	if (catch err = listener.start(port, wake: &three::wake_window, wake_ctx: window))
+	if (catch err = listener.start(port, wake: window != null ? &three::wake_window : null, wake_ctx: window))
 	{
 		io::eprintfn("rigsmith: could not listen on %d: %s", port, err);
 		app.mcp_port_busy = true;

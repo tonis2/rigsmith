@@ -1795,10 +1795,13 @@ fn void AppRoot.update(&self, Element* elem, float dt) @dynamic
 	//
 	// Lowered before the panel opens, not after: opening is what discharges the
 	// request, and a panel the user closes must not come back on the next frame.
+	// In `--headless` GPU mode (`hosted() && engine.viewer() == null`) nobody is at
+	// a window to dismiss startup popups, which would otherwise sit over MCP renders.
+	bool has_screen = !hosted() || engine.viewer() != null;
 	if (app.wants_rig_prompt)
 	{
 		app.wants_rig_prompt = false;
-		open_rig_prompt(elem.ui);
+		if (has_screen) open_rig_prompt(elem.ui);
 	}
 	// And closed again once a rig has arrived some other way than its own button.
 	if (app.rig_prompt_while_bare && app.doc.dots.len() > 0)
@@ -1808,7 +1811,7 @@ fn void AppRoot.update(&self, Element* elem, float dt) @dynamic
 	}
 
 	// The first-run welcome, once per session and only until it has been answered.
-	tutorial_offer_welcome(elem.ui, app);
+	if (has_screen) tutorial_offer_welcome(elem.ui, app);
 
 	// Ahead of the camera's early-out, because the weight debounce has to keep
 	// running through the frames where nothing is moving — which is every frame

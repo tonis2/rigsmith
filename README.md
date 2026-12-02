@@ -67,6 +67,8 @@ by default (only your own machine can reach it). To connect an agent:
 
 You can change the port there, and the change applies straight away. Setting it to `0` turns the server off.
 
+To run without a window — offscreen Vulkan GPU and MCP server only — start Rigsmith with `--headless` (for example `rigsmith --headless model.glb --mcp 8808`).
+
 ### Example configs
 
 Clients that speak HTTP (Claude Code, Cursor, VS Code and others) connect to the URL directly.
