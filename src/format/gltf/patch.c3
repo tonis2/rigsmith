@@ -1090,14 +1090,29 @@ fn sz? JsonFloat.to_format(&self, Formatter* formatter) @dynamic
 {
 	float value = (float)*self;
 	if (!math::is_finite(value)) return formatter.print("null");
-	char[32] buffer;
-	for (int digits = 6; digits <= 9; digits++)
+	if (bitcast(value, uint) == 0) return formatter.print("0");
+	int iv = (int)value;
+	if ((float)iv == value && bitcast(value, uint) != 0x8000_0000 && iv >= -999999 && iv <= 999999)
 	{
-		String printed = string::bformat(&buffer, "%.*g", digits, (double)value);
-		float? back = printed.to_float();
-		if (try back && back == value) return formatter.print(printed);
+		return formatter.printf("%d", iv);
 	}
-	return formatter.printf("%.9g", (double)value);
+	char[32] buf8;
+	String s8 = string::bformat(&buf8, "%.8g", (double)value);
+	float? b8 = s8.to_float();
+	if (catch b8) return formatter.printf("%.9g", (double)value);
+	if (b8 != value) return formatter.printf("%.9g", (double)value);
+
+	char[32] buf7;
+	String s7 = string::bformat(&buf7, "%.7g", (double)value);
+	float? b7 = s7.to_float();
+	if (catch b7) return formatter.print(s8);
+	if (b7 != value) return formatter.print(s8);
+
+	char[32] buf6;
+	String s6 = string::bformat(&buf6, "%.6g", (double)value);
+	float? b6 = s6.to_float();
+	if (try b6 && b6 == value) return formatter.print(s6);
+	return formatter.print(s7);
 }
 
 fn sz? JsonVec3.to_format(&self, Formatter* formatter) @dynamic

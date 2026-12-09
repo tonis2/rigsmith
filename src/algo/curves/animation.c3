@@ -42,6 +42,7 @@ import std::math;
 import std::math::vector;
 import std::math::quaternion;
 import std::sort;
+import std::collections::map;
 
 
 
@@ -483,7 +484,7 @@ fn bool AnimKeyframe.same_pose(self, AnimKeyframe other)
 // How far two keyframes may differ and still count as the same pose. Loose
 // enough to survive a clip that went out through a file as float32 and came
 // back, tight enough that no motion anybody authored hides under it.
-const float ANIM_SAME_POSE_EPSILON @local = 1.0e-5f;
+const float ANIM_SAME_POSE_EPSILON @private = 1.0e-5f;
 
 <*
  The translation key this frame gives a named joint, in fractions of rig height,
@@ -605,42 +606,54 @@ fn void AnimTemplate.compile_tracks(&self, Allocator allocator)
 		return;
 	}
 
-	// Discover names in temporary maximum-sized storage, then keep an exact-sized
-	// track table. The sampler retains no allocation proportional to key count.
-	String[] names = alloc::new_array(allocator, String, (sz)entries);
-	defer alloc::free(allocator, names);
+	// Discover names and count/fill in O(frames * dots) using scratch arena storage,
+	// keeping only the exact-sized track table on `allocator`.
+	DynamicArenaAllocator scratch;
+	scratch.init(allocator, 16 * 1024);
+	defer scratch.free();
+
+	HashMap{String, usz} name_index;
+	name_index.init(&scratch, (uint)math::min(entries, (usz)128));
+	String[] names = alloc::new_array(&scratch, String, (sz)entries);
 	usz unique = 0;
 	foreach (frame : self.keyframes)
 	{
 		foreach (dot : frame.dots)
 		{
-			bool seen = false;
-			for (usz i = 0; i < unique; i++)
+			if (!name_index.has_key(dot.joint_name))
 			{
-				if (names[i] == dot.joint_name) { seen = true; break; }
+				name_index[dot.joint_name] = unique;
+				names[unique++] = dot.joint_name;
 			}
-			if (!seen) names[unique++] = dot.joint_name;
 		}
 	}
 	self.tracks = alloc::new_array(allocator, AnimTrack, (sz)unique);
 	foreach (usz i, name : names[:unique]) self.tracks[i].joint_name = name;
 
-	usz[] rotations = alloc::new_array(allocator, usz, (sz)unique);
-	usz[] translations = alloc::new_array(allocator, usz, (sz)unique);
-	defer
-	{
-		alloc::free(allocator, rotations);
-		alloc::free(allocator, translations);
-	}
+	usz[] rotations = alloc::new_array(&scratch, usz, (sz)unique);
+	usz[] translations = alloc::new_array(&scratch, usz, (sz)unique);
+	usz[] last_rot = alloc::new_array(&scratch, usz, (sz)unique);
+	usz[] last_trans = alloc::new_array(&scratch, usz, (sz)unique);
+	foreach (&x : last_rot) *x = usz::max;
+	foreach (&x : last_trans) *x = usz::max;
+
 	// Count once per channel per frame; malformed duplicate entries in one frame
 	// still compile to the first value the frame accessors return.
-	foreach (frame : self.keyframes)
+	foreach (usz f, frame : self.keyframes)
 	{
-		for (usz i = 0; i < unique; i++)
+		foreach (dot : frame.dots)
 		{
-			AnimKeyDot dot;
-			if (frame.channel_dot(names[i], true, &dot)) rotations[i]++;
-			if (frame.channel_dot(names[i], false, &dot)) translations[i]++;
+			usz i = name_index[dot.joint_name]!!;
+			if (dot.keys_rotation() && last_rot[i] != f)
+			{
+				last_rot[i] = f;
+				rotations[i]++;
+			}
+			if (dot.keys_translation() && last_trans[i] != f)
+			{
+				last_trans[i] = f;
+				translations[i]++;
+			}
 		}
 	}
 	for (usz i = 0; i < unique; i++)
@@ -649,14 +662,24 @@ fn void AnimTemplate.compile_tracks(&self, Allocator allocator)
 		if (translations[i] > 0) self.tracks[i].translations = alloc::new_array(allocator, usz, (sz)translations[i]);
 		rotations[i] = 0;
 		translations[i] = 0;
+		last_rot[i] = usz::max;
+		last_trans[i] = usz::max;
 	}
 	foreach (usz f, frame : self.keyframes)
 	{
-		for (usz i = 0; i < unique; i++)
+		foreach (dot : frame.dots)
 		{
-			AnimKeyDot dot;
-			if (frame.channel_dot(names[i], true, &dot)) self.tracks[i].rotations[rotations[i]++] = f;
-			if (frame.channel_dot(names[i], false, &dot)) self.tracks[i].translations[translations[i]++] = f;
+			usz i = name_index[dot.joint_name]!!;
+			if (dot.keys_rotation() && last_rot[i] != f)
+			{
+				last_rot[i] = f;
+				self.tracks[i].rotations[rotations[i]++] = f;
+			}
+			if (dot.keys_translation() && last_trans[i] != f)
+			{
+				last_trans[i] = f;
+				self.tracks[i].translations[translations[i]++] = f;
+			}
 		}
 	}
 	// Sorted by name so `compiled_indices` can binary-search a joint's track rather
@@ -664,7 +687,7 @@ fn void AnimTemplate.compile_tracks(&self, Allocator allocator)
 	// frame, so an O(log n) lookup here is the difference between a clip that plays
 	// for free and one that pins a core; nothing downstream depends on discovery
 	// order.
-	sort::quicksort(self.tracks, &track_by_name);
+	sort::mergesort(self.tracks, &track_by_name, buffer_allocator: &scratch);
 	self.tracks_compiled = true;
 }
 
@@ -726,7 +749,7 @@ fn void AnimTemplate.free(&self, Allocator allocator)
 // closing rather than as a key of its own. One microsecond: far below any
 // keyframe spacing anybody would author, far above float rounding on a time
 // computed as a fraction of a duration.
-const float ANIM_CLOSE_EPSILON @local = 1.0e-6f;
+const float ANIM_CLOSE_EPSILON @private = 1.0e-6f;
 
 <*
  Where the clock falls, as the two keyframes it is between plus the two the

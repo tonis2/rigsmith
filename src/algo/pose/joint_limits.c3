@@ -588,9 +588,14 @@ fn bool knuckle_line(rig::Skeleton* skeleton, usz joint, Vec3* across) @private
 {
 	usz count = skeleton.len();
 	if (joint >= count) return false;
-	@pool()
+	if (skeleton.parents[joint] < 0) return false;
+	// A digit never branches; reject forks before allocating or scanning for digits.
+	usz kids = 0;
+	foreach (int parent : skeleton.parents) if (parent == (int)joint && ++kids > 1) return false;
+
+	@stack_mem(8192; Allocator scratch)
 	{
-		bool[] digit = skeleton.digits(tmem);
+		bool[] digit = skeleton.digits(scratch);
 		if (!digit[joint]) return false;
 
 		// Up the chain to its first joint; the fork is above that. Bounded, so a
@@ -608,7 +613,7 @@ fn bool knuckle_line(rig::Skeleton* skeleton, usz joint, Vec3* across) @private
 
 		// Each chain's first joint off the fork: a chain that starts on the fork
 		// itself stands for the next joint down it.
-		Vec3[] points = alloc::new_array(tmem, Vec3, (sz)count);
+		Vec3[] points = alloc::new_array(scratch, Vec3, (sz)count);
 		usz chains = 0;
 		for (usz start = 0; start < count; start++)
 		{

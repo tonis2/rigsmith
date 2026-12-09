@@ -74,25 +74,28 @@ fn void PoseStages.ground(&self, Allocator allocator, AnimTemplate clip, float t
 fn void PoseStages.pins(&self, Allocator allocator, AnimTemplate clip, float time, rig::Pose* pose)
 {
 	if (!clip.plays_holds()) return;
-	AnimPin[] pins = clip_live_pins(tmem, &clip, time);
-	if (self.pin_skipped.len > 0)
+	@stack_mem(2048; Allocator scratch)
 	{
-		AnimPin[] kept = alloc::new_array(tmem, AnimPin, (sz)pins.len);
-		usz count;
-		foreach (pin : pins) if (pin.joint != self.pin_skipped) kept[count++] = pin;
-		pins = kept[:count];
-	}
-	DocClamp held = { .limits = self.limits, .skeleton = self.skeleton, .dot_ids = self.dot_ids };
-	ConstraintRig table = self.constraints ? *self.constraints : (ConstraintRig){};
-	ConstraintAimContext exact = { .skeleton = self.skeleton, .constraints = &table };
-	if (self.has_table())
-	{
+		AnimPin[] pins = clip_live_pins(scratch, &clip, time);
+		if (self.pin_skipped.len > 0)
+		{
+			AnimPin[] kept = alloc::new_array(scratch, AnimPin, (sz)pins.len);
+			usz count;
+			foreach (pin : pins) if (pin.joint != self.pin_skipped) kept[count++] = pin;
+			pins = kept[:count];
+		}
+		DocClamp held = { .limits = self.limits, .skeleton = self.skeleton, .dot_ids = self.dot_ids };
+		ConstraintRig table = self.constraints ? *self.constraints : (ConstraintRig){};
+		ConstraintAimContext exact = { .skeleton = self.skeleton, .constraints = &table };
+		if (self.has_table())
+		{
+			pin_pose(allocator, self.skeleton, self.names, pins, time, clip.duration, clip.loop, pose,
+				self.skeleton.height(), &constraint_rig_aim_clamp, &exact);
+			return;
+		}
 		pin_pose(allocator, self.skeleton, self.names, pins, time, clip.duration, clip.loop, pose,
-			self.skeleton.height(), &constraint_rig_aim_clamp, &exact);
-		return;
-	}
-	pin_pose(allocator, self.skeleton, self.names, pins, time, clip.duration, clip.loop, pose,
-		self.skeleton.height(), self.limits ? &doc_clamp : null, &held);
+			self.skeleton.height(), self.limits ? &doc_clamp : null, &held);
+	};
 }
 
 fn void PoseStages.aims(&self, Allocator allocator, AnimTemplate clip, float time, rig::Pose* pose,

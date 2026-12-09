@@ -913,16 +913,15 @@ fn usz[] pair_leaves(
 {
 	usz[] pairing = alloc::new_array(allocator, usz, (sz)plan_leaves.len);
 	pairing[:plan_leaves.len] = MATCH_NO_LEAF;
+	if (plan_leaves.len == 0 || source_leaves.len == 0) return pairing;
 
-	bool[] used = alloc::new_array(allocator, bool, (sz)source_leaves.len);
-	float[] source_run = alloc::new_array(allocator, float, (sz)source_leaves.len);
-	float[] plan_run = alloc::new_array(allocator, float, (sz)plan_leaves.len);
-	defer
-	{
-		alloc::free(allocator, used);
-		alloc::free(allocator, source_run);
-		alloc::free(allocator, plan_run);
-	}
+	DynamicArenaAllocator scratch;
+	scratch.init(allocator, 16 * 1024);
+	defer scratch.free();
+
+	bool[] used = alloc::new_array(&scratch, bool, (sz)source_leaves.len);
+	float[] source_run = alloc::new_array(&scratch, float, (sz)source_leaves.len);
+	float[] plan_run = alloc::new_array(&scratch, float, (sz)plan_leaves.len);
 
 	// **Scored by laying the chain out, not by where its tip happens to point.**
 	// A rig is full of stubs that point where a limb points — a twist bone runs
@@ -941,48 +940,58 @@ fn usz[] pair_leaves(
 	float source_reach = reaches(source, source_at, source_anchor, source_leaves, source_run);
 	float plan_reach = reaches(plan, plan_at, plan_anchor, plan_leaves, plan_run);
 
-	while (true)
+	// Price each candidate (plan_leaf, source_leaf) pair once; greedy selection
+	// below reads the table instead of re-aligning every remaining pair per pick.
+	usz cols = source_leaves.len;
+	float[] costs = alloc::new_array(&scratch, float, (sz)(plan_leaves.len * cols));
+	foreach (&c : costs) *c = MATCH_UNREACHED;
+
+	foreach (usz p, plan_leaf : plan_leaves)
 	{
-		float best = MATCH_UNREACHED;
-		usz best_dot = MATCH_NO_LEAF;
-		usz best_joint = MATCH_NO_LEAF;
+		Vec3 plan_arm = plan_at[plan_leaf] - plan_at[plan_anchor];
+		float plan_out = plan_reach > MATCH_FLAT ? plan_run[p] / plan_reach : 0.0f;
 
-		foreach (usz p, plan_leaf : plan_leaves)
+		@stack_mem(8192; Allocator plan_mem)
 		{
-			if (pairing[p] != MATCH_NO_LEAF) continue;
-
-			Vec3 plan_arm = plan_at[plan_leaf] - plan_at[plan_anchor];
-			float plan_out = plan_reach > MATCH_FLAT ? plan_run[p] / plan_reach : 0.0f;
-
-			usz[] dots = path_between(allocator, plan, plan_anchor, plan_leaf);
-			defer alloc::free(allocator, dots);
-
+			usz[] dots = path_between(plan_mem, plan, plan_anchor, plan_leaf);
 			foreach (usz s, source_leaf : source_leaves)
 			{
-				if (used[s]) continue;
-
 				Vec3 source_arm = source_at[source_leaf] - source_at[source_anchor];
 				if (!same_side(plan_arm, source_arm)) continue;
 				if (agreement(plan_arm, source_arm) < MATCH_MIN_AGREEMENT) continue;
 
-				// Every pair of leaves is priced, each with a path and a table of its
-				// own, so the scratch goes to the temp arena and is dropped per pair
-				// rather than heap-allocated and freed a few hundred times a match.
 				float cost;
-				@pool()
+				@stack_mem(8192; Allocator pair_mem)
 				{
-					usz[] joints = path_between(tmem, source, source_anchor, source_leaf);
+					usz[] joints = path_between(pair_mem, source, source_anchor, source_leaf);
 					cost = alignment_cost(
-						tmem, source_at, plan_at,
+						pair_mem, source_at, plan_at,
 						plan_at[plan_anchor], source_at[source_anchor], dots, joints, {},
 						source.moved, hub, true, midline);
 				};
 				if (cost >= MATCH_UNREACHED) continue;
 
 				float source_out = source_reach > MATCH_FLAT ? source_run[s] / source_reach : 0.0f;
-				cost += math::abs(plan_out - source_out);
-				if (cost >= best) continue;
+				costs[p * cols + s] = cost + math::abs(plan_out - source_out);
+			}
+		};
+	}
 
+	while (true)
+	{
+		float best = MATCH_UNREACHED;
+		usz best_dot = MATCH_NO_LEAF;
+		usz best_joint = MATCH_NO_LEAF;
+
+		for (usz p = 0; p < plan_leaves.len; p++)
+		{
+			if (pairing[p] != MATCH_NO_LEAF) continue;
+			usz row = p * cols;
+			for (usz s = 0; s < cols; s++)
+			{
+				if (used[s]) continue;
+				float cost = costs[row + s];
+				if (cost >= best) continue;
 				best = cost;
 				best_dot = p;
 				best_joint = s;

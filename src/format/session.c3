@@ -114,27 +114,30 @@ fn void append_held_column(DString* text, RigDocument* doc, uint dot_id) @privat
 {
 	usz entries = 0;
 	foreach (pin : doc.pins.array_view()) if (pin.dot_id == dot_id && pin.share > 0.0f) entries++;
-	VertexPin[] column = alloc::new_array(mem, VertexPin, (sz)entries);
-	defer alloc::free(mem, column);
+	DynamicArenaAllocator scratch;
+	scratch.init(mem, 16 * 1024);
+	defer scratch.free();
+	VertexPin[] column = alloc::new_array(&scratch, VertexPin, (sz)entries);
 	usz kept = 0;
+	bool sorted = true;
 	foreach (pin : doc.pins.array_view())
 	{
-		if (pin.dot_id == dot_id && pin.share > 0.0f) column[kept++] = pin;
+		if (pin.dot_id != dot_id || !(pin.share > 0.0f)) continue;
+		if (kept > 0 && pin.vertex < column[kept - 1].vertex) sorted = false;
+		column[kept++] = pin;
 	}
-	sort::quicksort(column, &pin_by_vertex);
-	char[] vertices = alloc::new_array(mem, char, (sz)entries * 4);
-	defer alloc::free(mem, vertices);
-	char[] values = alloc::new_array(mem, char, (sz)entries * 4);
-	defer alloc::free(mem, values);
+	// Already sorted in the usual case; mergesort avoids quicksort's quadratic
+	// worst case when an undo only appended a few pins at the end.
+	if (!sorted) sort::mergesort(column, &pin_by_vertex, buffer_allocator: &scratch);
+	char[] vertices = alloc::new_array(&scratch, char, (sz)entries * 4);
+	char[] values = alloc::new_array(&scratch, char, (sz)entries * 4);
 	foreach (usz at, pin : column)
 	{
 		put_le32(vertices[at * 4:4], pin.vertex);
 		put_le32(values[at * 4:4], bitcast(pin.share, uint));
 	}
-	String vertex_text = base64::encode(mem, vertices);
-	defer vertex_text.free(mem);
-	String value_text = base64::encode(mem, values);
-	defer value_text.free(mem);
+	String vertex_text = base64::encode(&scratch, vertices);
+	String value_text = base64::encode(&scratch, values);
 	// No escaping: base64's alphabet is letters, digits, + / and =.
 	text.appendf(`{"dot":%d,"vertices":"%s","values":"%s"}`, dot_id, vertex_text, value_text)!!;
 }
@@ -609,29 +612,32 @@ fn void append_session_clip(DString* text, AnimTemplate clip)
 	if (clip.layers.len > 0)
 	{
 		text.append_string(`,"layers":[`);
-		uint[] rows = alloc::new_array(tmem, uint, (sz)clip.layers.len);
-		layers_settled_tracks(clip.layers, clip.duration, rows);
-		foreach (usz l, &layer : clip.layers)
+		@stack_mem(512; Allocator scratch)
 		{
-			if (l > 0) text.append_char(',');
-			text.append_char('{');
-			AnimLayer stated = *layer;
-			stated.track = rows[l];
-			append_layer_fields(text, &stated);
-			if (!layer.procedural())
+			uint[] rows = alloc::new_array(scratch, uint, (sz)clip.layers.len);
+			layers_settled_tracks(clip.layers, clip.duration, rows);
+			foreach (usz l, &layer : clip.layers)
 			{
-				text.append_string(`,"keys":[`);
-				foreach (usz k, key : layer.keyframes)
+				if (l > 0) text.append_char(',');
+				text.append_char('{');
+				AnimLayer stated = *layer;
+				stated.track = rows[l];
+				append_layer_fields(text, &stated);
+				if (!layer.procedural())
 				{
-					if (k > 0) text.append_char(',');
-					text.appendf(`{"time":%s,"dots":[`, (JsonFloat)key.time)!!;
-					append_key_dots(text, key.dots);
-					text.append_string("]}");
+					text.append_string(`,"keys":[`);
+					foreach (usz k, key : layer.keyframes)
+					{
+						if (k > 0) text.append_char(',');
+						text.appendf(`{"time":%s,"dots":[`, (JsonFloat)key.time)!!;
+						append_key_dots(text, key.dots);
+						text.append_string("]}");
+					}
+					text.append_char(']');
 				}
-				text.append_char(']');
+				text.append_char('}');
 			}
-			text.append_char('}');
-		}
+		};
 		text.append_char(']');
 	}
 	if (clip.aim_targets.len > 0)
@@ -775,9 +781,11 @@ fn ProjectSession? read_project_session(Allocator allocator, String path, float 
 	defer alloc::free(allocator, content);
 	// One parse for all three readers: the std JSON reader is the slow part of
 	// opening a project, and each of them used to take its own.
-	Object*? parsed = json::parse(allocator, (String)content);
+	DynamicArenaAllocator json_arena;
+	json_arena.init(allocator, 64 * 1024);
+	defer json_arena.free();
+	Object*? parsed = json::parse(&json_arena, (String)content);
 	if (catch parsed) return SESSION_SHAPE~;
-	defer parsed.free();
 	RigDocument? doc = session_document(allocator, parsed, fallback_sym_x);
 	if (catch fault error = doc) return error~;
 	AnimTemplate[]? clips = session_clips(allocator, parsed);
@@ -830,9 +838,11 @@ fn Quaternionf? session_quat(Object* value) @private
 
 fn AnimTemplate[]? parse_session_clips(Allocator allocator, String text)
 {
-	Object*? parsed = json::parse(allocator, text);
+	DynamicArenaAllocator json_arena;
+	json_arena.init(allocator, 64 * 1024);
+	defer json_arena.free();
+	Object*? parsed = json::parse(&json_arena, text);
 	if (catch parsed) return SESSION_SHAPE~;
-	defer parsed.free();
 	return session_clips(allocator, parsed);
 }
 
@@ -1265,9 +1275,11 @@ fn AnimKeyDot? session_key_dot(Allocator allocator, Object* dot) @private
 *>
 fn RigDocument? parse_session(Allocator allocator, String text, float fallback_sym_x = 0.0f)
 {
-	Object*? parsed = json::parse(allocator, text);
+	DynamicArenaAllocator json_arena;
+	json_arena.init(allocator, 64 * 1024);
+	defer json_arena.free();
+	Object*? parsed = json::parse(&json_arena, text);
 	if (catch parsed) return SESSION_SHAPE~;
-	defer parsed.free();
 	return session_document(allocator, parsed, fallback_sym_x);
 }
 

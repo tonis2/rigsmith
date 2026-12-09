@@ -500,16 +500,182 @@ fn void free_tracks(AnimTemplate clip)
 	if (clip.tracks.len > 0) alloc::free(mem, clip.tracks);
 }
 
-// Whether `joint`'s `rotation` channel keyed in `frame` is one a neighbour may
-// stand in for: neither held nor eased, so the segments either side of it are
-// the clip's ordinary curve. Its interpolation goes in `mode`.
-fn bool plain_channel(AnimKeyframe frame, String joint, bool rotation, AnimBlend blend,
-	AnimInterpolation* mode) @local
+// One joint's single channel extracted out of a clip's sparse keyframes, so
+// `thin_channels` evaluates trial curves by index instead of scanning `frame.dots`
+// by joint name on every sample.
+struct ChannelKey @local
 {
-	AnimKeyDot dot;
-	if (!frame.channel_dot(joint, rotation, &dot)) return false;
-	*mode = dot.interpolation(rotation, blend);
-	return *mode != HOLD && dot.ease(rotation).none();
+	float time;
+	Quaternionf rot;
+	Vec3 move;
+	AnimInterpolation interpolation;
+	AnimEase ease;
+	AnimTangents tangents;
+	bool plain;
+}
+
+fn usz extract_channel_keys(AnimTemplate clip, usz[] indices, String joint, bool rotation, ChannelKey[] out) @local
+{
+	foreach (usz i, k : indices)
+	{
+		AnimKeyframe frame = clip.keyframes[k];
+		AnimKeyDot dot;
+		frame.channel_dot(joint, rotation, &dot);
+		AnimInterpolation mode = dot.interpolation(rotation, clip.blend);
+		AnimEase ease = dot.ease(rotation);
+		out[i] = {
+			.time = frame.time,
+			.rot = rotation ? quaternion::from_axis_angle{float}(dot.axis.normalize(), dot.angle) : quaternion::IDENTITY,
+			.move = dot.move,
+			.interpolation = mode,
+			.ease = ease,
+			.tangents = dot.tangents(rotation),
+			.plain = mode != HOLD && ease.none(),
+		};
+	}
+	return indices.len;
+}
+
+fn bool channel_endpoints_match(ChannelKey[] keys, bool rotation, bool cyclic, float duration, bool* distinct_terminal) @local
+{
+	*distinct_terminal = false;
+	if (!cyclic || keys.len < 2) return false;
+	ChannelKey first = keys[0];
+	ChannelKey last = keys[keys.len - 1];
+	if (math::abs(first.time) > ANIM_CLOSE_EPSILON || last.time < duration - ANIM_CLOSE_EPSILON) return false;
+	bool same = rotation
+		? 1.0f - math::abs(first.rot.v.dot(last.rot.v)) <= ANIM_SAME_POSE_EPSILON
+		: (first.move - last.move).length() <= ANIM_SAME_POSE_EPSILON;
+	if (!same) *distinct_terminal = true;
+	return same;
+}
+
+fn usz channel_key_at(ChannelKey[] keys, usz[] live, sz ordinal, usz cycle, bool cyclic, float duration, float* time) @local
+{
+	if (!cyclic)
+	{
+		usz at = (usz)math::clamp(ordinal, (sz)0, (sz)cycle - 1);
+		usz idx = live.len > 0 ? live[at] : at;
+		*time = keys[idx].time;
+		return idx;
+	}
+	sz turns = ordinal >= 0 ? ordinal / (sz)cycle : -(((sz)cycle - 1 - ordinal) / (sz)cycle);
+	usz at = (usz)(ordinal - turns * (sz)cycle);
+	usz idx = live.len > 0 ? live[at] : at;
+	*time = keys[idx].time + (float)turns * duration;
+	return idx;
+}
+
+fn bool channel_span_of(ChannelKey[] keys, usz[] live, bool cyclic, float duration,
+	usz cycle, bool distinct_terminal, float time, sz* seg_hint,
+	AnimSpan* out, usz* p0, usz* p1, usz* p2, usz* p3) @local
+{
+	usz count = live.len > 0 ? live.len : keys.len;
+	if (count == 0) return false;
+	if (count == 1)
+	{
+		usz only = live.len > 0 ? live[0] : 0;
+		*p0 = only; *p1 = only; *p2 = only; *p3 = only;
+		out.interpolation = keys[only].interpolation;
+		return true;
+	}
+	if (distinct_terminal && math::abs(time - duration) <= ANIM_CLOSE_EPSILON)
+	{
+		usz last = live.len > 0 ? live[count - 1] : count - 1;
+		*p0 = last; *p1 = last; *p2 = last; *p3 = last;
+		out.interpolation = keys[last].interpolation;
+		return true;
+	}
+	if (cycle == 1)
+	{
+		usz only = live.len > 0 ? live[0] : 0;
+		*p0 = only; *p1 = only; *p2 = only; *p3 = only;
+		out.interpolation = keys[only].interpolation;
+		return true;
+	}
+
+	float first_time = keys[live.len > 0 ? live[0] : 0].time;
+	float clock = time;
+	if (cyclic) { clock -= duration * math::floor((clock - first_time) / duration); }
+	else
+	{
+		float last_time = keys[live.len > 0 ? live[cycle - 1] : cycle - 1].time;
+		clock = math::clamp(clock, first_time, last_time);
+	}
+	sz segments = cyclic ? (sz)cycle : (sz)cycle - 1;
+	sz seg = -1;
+	if (seg_hint && *seg_hint >= 0 && *seg_hint < segments)
+	{
+		sz h = *seg_hint;
+		float h_lo, h_hi;
+		channel_key_at(keys, live, h, cycle, cyclic, duration, &h_lo);
+		channel_key_at(keys, live, h + 1, cycle, cyclic, duration, &h_hi);
+		if (clock >= h_lo && (clock < h_hi || h == segments - 1))
+		{
+			seg = h;
+		}
+		else if (h + 1 < segments && clock >= h_hi)
+		{
+			float next_hi;
+			channel_key_at(keys, live, h + 2, cycle, cyclic, duration, &next_hi);
+			if (clock < next_hi || h + 1 == segments - 1) seg = h + 1;
+		}
+	}
+	if (seg < 0)
+	{
+		sz lo = 0;
+		sz hi = segments;
+		while (lo < hi)
+		{
+			sz mid = (lo + hi) / 2;
+			float upper;
+			channel_key_at(keys, live, mid + 1, cycle, cyclic, duration, &upper);
+			if (clock < upper) { hi = mid; } else { lo = mid + 1; }
+		}
+		seg = lo < segments ? lo : segments - 1;
+	}
+	if (seg_hint) *seg_hint = seg;
+	float t0, t1, t2, t3;
+	*p1 = channel_key_at(keys, live, seg, cycle, cyclic, duration, &t1);
+	*p2 = channel_key_at(keys, live, seg + 1, cycle, cyclic, duration, &t2);
+	*p0 = channel_key_at(keys, live, seg - 1, cycle, cyclic, duration, &t0);
+	*p3 = channel_key_at(keys, live, seg + 2, cycle, cyclic, duration, &t3);
+	ChannelKey outgoing = keys[*p1];
+	ChannelKey arriving = keys[*p2];
+	out.interpolation = outgoing.interpolation;
+	out.ease = outgoing.ease;
+	out.leaving = outgoing.tangents;
+	out.arriving = arriving.tangents;
+	if (out.leaving.explicit() || out.arriving.explicit()) out.ease = {};
+	out.span = t2 - t1;
+	out.left = t2 - t0;
+	out.right = t3 - t1;
+	out.blend = out.span > 0.0f ? math::clamp((clock - t1) / out.span, 0.0f, 1.0f) : 0.0f;
+	return true;
+}
+
+fn Quaternionf eval_channel_rot(ChannelKey[] keys, usz[] live, bool cyclic, float duration,
+	usz cycle, bool distinct_terminal, float time, sz* seg_hint) @local
+{
+	AnimSpan at;
+	usz p0, p1, p2, p3;
+	if (!channel_span_of(keys, live, cyclic, duration, cycle, distinct_terminal, time, seg_hint, &at, &p0, &p1, &p2, &p3))
+	{
+		return quaternion::IDENTITY;
+	}
+	return at.turn(keys[p0].rot, keys[p1].rot, keys[p2].rot, keys[p3].rot);
+}
+
+fn Vec3 eval_channel_move(ChannelKey[] keys, usz[] live, bool cyclic, float duration,
+	usz cycle, bool distinct_terminal, float time, sz* seg_hint) @local
+{
+	AnimSpan at;
+	usz p0, p1, p2, p3;
+	if (!channel_span_of(keys, live, cyclic, duration, cycle, distinct_terminal, time, seg_hint, &at, &p0, &p1, &p2, &p3))
+	{
+		return {};
+	}
+	return at.slide(keys[p0].move, keys[p1].move, keys[p2].move, keys[p3].move);
 }
 
 <*
@@ -557,15 +723,8 @@ fn usz thin_channels(Allocator allocator, AnimTemplate source, AnimTemplate redu
 	probe.tracks = {};
 	probe.tracks_compiled = false;
 	probe.compile_tracks(mem);
+	defer free_tracks(probe);
 	usz tracks = probe.tracks.len;
-	AnimTrack[] compiled = alloc::new_array(mem, AnimTrack, (sz)tracks);
-	defer alloc::free(mem, compiled);
-	compiled[..] = probe.tracks[..];
-	defer
-	{
-		probe.tracks[..] = compiled[..];
-		free_tracks(probe);
-	}
 
 	float[] times = alloc::new_array(mem, float, (sz)n);
 	defer alloc::free(mem, times);
@@ -576,40 +735,68 @@ fn usz thin_channels(Allocator allocator, AnimTemplate source, AnimTemplate redu
 	// Which channel keys went, by key and track: [key * tracks * 2 + track * 2 + channel].
 	bool[] gone = alloc::new_array(mem, bool, (sz)(n * tracks * 2));
 	defer alloc::free(mem, gone);
+	bool truth_cyclic = source.loop && source.duration > 0.0f;
 	bool cyclic = reduced.loop && reduced.duration > 0.0f;
+
+	ChannelKey[] reduced_buf = alloc::new_array(mem, ChannelKey, (sz)n);
+	ChannelKey[] truth_buf = alloc::new_array(mem, ChannelKey, (sz)source.keyframes.len);
+	Quaternionf[] truth_rot = alloc::new_array(mem, Quaternionf, (sz)checks);
+	Vec3[] truth_move = alloc::new_array(mem, Vec3, (sz)checks);
+	bool[] alive = alloc::new_array(mem, bool, (sz)n);
+	usz[] live = alloc::new_array(mem, usz, (sz)n);
+	defer
+	{
+		alloc::free(mem, reduced_buf);
+		alloc::free(mem, truth_buf);
+		alloc::free(mem, truth_rot);
+		alloc::free(mem, truth_move);
+		alloc::free(mem, alive);
+		alloc::free(mem, live);
+	}
 
 	usz removed = 0;
 	for (usz t = 0; t < tracks; t++)
 	{
-		String joint = compiled[t].joint_name;
+		String joint = probe.tracks[t].joint_name;
 		for (usz ch = 0; ch < 2; ch++)
 		{
 			bool rotation = ch == 0;
-			usz[] keys = rotation ? compiled[t].rotations : compiled[t].translations;
+			usz[] keys = rotation ? probe.tracks[t].rotations : probe.tracks[t].translations;
 			usz m = keys.len;
 			if (m <= 2) continue;
 
-			bool[] alive = alloc::new_array(mem, bool, (sz)m);
-			usz[] live = alloc::new_array(mem, usz, (sz)m);
-			defer
+			ChannelKey[] reduced_keys = reduced_buf[:extract_channel_keys(reduced, keys, joint, rotation, reduced_buf)];
+			bool distinct_ends;
+			bool same_ends = channel_endpoints_match(reduced_keys, rotation, cyclic, reduced.duration, &distinct_ends);
+
+			usz[] truth_indices = truth.compiled_indices(joint, rotation);
+			ChannelKey[] truth_keys = truth_buf[:extract_channel_keys(truth, truth_indices, joint, rotation, truth_buf)];
+			bool truth_distinct;
+			bool truth_same = channel_endpoints_match(truth_keys, rotation, truth_cyclic, source.duration, &truth_distinct);
+			usz truth_cycle = truth_same ? truth_keys.len - 1 : truth_keys.len;
+			sz truth_seg = 0;
+			for (usz c = 0; c < checks; c++)
 			{
-				alloc::free(mem, alive);
-				alloc::free(mem, live);
-				if (rotation) { probe.tracks[t].rotations = keys; } else { probe.tracks[t].translations = keys; }
+				if (rotation)
+				{
+					truth_rot[c] = eval_channel_rot(truth_keys, {}, truth_cyclic, source.duration, truth_cycle, truth_distinct, check_at[c], &truth_seg);
+				}
+				else
+				{
+					truth_move[c] = eval_channel_move(truth_keys, {}, truth_cyclic, source.duration, truth_cycle, truth_distinct, check_at[c], &truth_seg);
+				}
 			}
-			foreach (&a : alive) *a = true;
+
+			for (usz i = 0; i < m; i++) alive[i] = true;
 
 			for (usz r = 1; r + 1 < m; r++)
 			{
 				usz key = keys[r];
 				if (protect[key]) continue;
-				AnimInterpolation mode;
-				if (!plain_channel(reduced.keyframes[key], joint, rotation, reduced.blend, &mode)) continue;
+				if (!reduced_keys[r].plain) continue;
 				usz before = r - 1;
 				while (!alive[before]) before--;
-				AnimInterpolation previous;
-				if (!plain_channel(reduced.keyframes[keys[before]], joint, rotation, reduced.blend, &previous)
-					|| previous != mode) continue;
+				if (!reduced_keys[before].plain || reduced_keys[before].interpolation != reduced_keys[r].interpolation) continue;
 
 				// The stretch this drop can reach: two live keys either side.
 				usz lo = before;
@@ -627,27 +814,43 @@ fn usz thin_channels(Allocator allocator, AnimTemplate source, AnimTemplate redu
 					if (alive[hi]) reach++;
 				}
 				bool whole = cyclic && (lo == 0 || hi == m - 1);
-				float from = whole ? -1.0e30f : reduced.keyframes[keys[lo]].time;
-				float to = whole ? 1.0e30f : reduced.keyframes[keys[hi]].time;
+				float from = whole ? -1.0e30f : reduced_keys[lo].time;
+				float to = whole ? 1.0e30f : reduced_keys[hi].time;
 
 				alive[r] = false;
 				usz count = 0;
-				for (usz i = 0; i < m; i++) if (alive[i]) live[count++] = keys[i];
-				if (rotation) { probe.tracks[t].rotations = live[:count]; } else { probe.tracks[t].translations = live[:count]; }
+				for (usz i = 0; i < m; i++) if (alive[i]) live[count++] = i;
+				usz[] live_view = live[:count];
+				usz cycle = same_ends ? count - 1 : count;
+
+				usz c_start = 0;
+				if (!whole)
+				{
+					usz cl = 0;
+					usz ch_hi = checks;
+					while (cl < ch_hi)
+					{
+						usz mid = (cl + ch_hi) / 2;
+						if (check_at[mid] < from) { cl = mid + 1; } else { ch_hi = mid; }
+					}
+					c_start = cl;
+				}
 
 				bool holds = true;
-				for (usz c = 0; c < checks && holds; c++)
+				sz probe_seg = 0;
+				for (usz c = c_start; c < checks && holds; c++)
 				{
 					float at = check_at[c];
-					if (at < from || at > to) continue;
+					if (!whole && at > to) break;
 					if (rotation)
 					{
-						holds = turn_gap(probe.rotation_at(joint, at), truth.rotation_at(joint, at)) <= tolerance.angle;
+						Quaternionf sample = eval_channel_rot(reduced_keys, live_view, cyclic, reduced.duration, cycle, distinct_ends, at, &probe_seg);
+						holds = turn_gap(sample, truth_rot[c]) <= tolerance.angle;
 					}
 					else
 					{
-						holds = (probe.translation_at(joint, at) - truth.translation_at(joint, at)).length() * height
-							<= tolerance.move;
+						Vec3 sample = eval_channel_move(reduced_keys, live_view, cyclic, reduced.duration, cycle, distinct_ends, at, &probe_seg);
+						holds = (sample - truth_move[c]).length() * height <= tolerance.move;
 					}
 				}
 				if (holds)
@@ -665,7 +868,7 @@ fn usz thin_channels(Allocator allocator, AnimTemplate source, AnimTemplate redu
 	if (removed == 0) return 0;
 	String[] track_names = alloc::new_array(mem, String, (sz)tracks);
 	defer alloc::free(mem, track_names);
-	foreach (usz t, track : compiled[:tracks]) track_names[t] = track.joint_name;
+	foreach (usz t, track : probe.tracks[:tracks]) track_names[t] = track.joint_name;
 	*out = keys_without_channels(allocator, reduced, track_names, gone);
 	return removed;
 }
