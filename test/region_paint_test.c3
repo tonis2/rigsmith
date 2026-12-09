@@ -19,7 +19,9 @@ fn void a_region_narrows_by_each_part() @test
 	Vec3[4] at = { { 1, 0.5f, 0 }, { -1, 0.5f, 0 }, { 0, 2, 0 }, { 0.0001f, 0.2f, 0 } };
 	int[4] shell = { 0, 0, 1, 1 };
 	crig::VertexRegion all = {};
-	test::@check(crig::region_vertices(mem, &all, at[..], shell[..]).len == 4, "an empty region did not hold everything");
+	uint[] alls = crig::region_vertices(mem, &all, at[..], shell[..]);
+	defer alloc::free(mem, alls);
+	test::@check(alls.len == 4, "an empty region did not hold everything");
 
 	crig::VertexRegion left = { .side = LEFT };
 	uint[] lefts = crig::region_vertices(mem, &left, at[..], shell[..]);

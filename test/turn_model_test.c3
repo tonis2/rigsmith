@@ -194,8 +194,13 @@ fn void a_turned_clip_plays_the_same_motion_turned() @test
 	test::@check(worst < height * 1.0e-4f, "a joint played %f off where the turn puts it", worst);
 
 	test::@check(app.undo(), "nothing to undo");
-	Vec3[] back = played(app, ref, &ids_after);
-	defer alloc::free(mem, back);
+	uint[] ids_back;
+	Vec3[] back = played(app, ref, &ids_back);
+	defer
+	{
+		alloc::free(mem, back);
+		alloc::free(mem, ids_back);
+	}
 	float drift = 0.0f;
 	foreach (usz i, p : back) drift = math::max(drift, (p - before[i]).length());
 	test::@check(drift < height * 1.0e-6f, "undo left the clip playing %f off", drift);
