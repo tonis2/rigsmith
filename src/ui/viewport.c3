@@ -340,7 +340,7 @@ fn String prompt_text(AppState* app) @private
 	// Read from the level: the level draws it.
 	if (app.level_read) return "";
 	// A level alone is not empty: the hint bar names the next step.
-	if (!app.has_mesh()) return app.has_level() ? "" : PROMPT_NO_MESH;
+	if (!app.has_mesh() && app.doc.dots.len() == 0) return app.has_level() ? "" : PROMPT_NO_MESH;
 	if (app.doc.dots.len() == 0) return PROMPT_NO_RIG;
 	return "";
 }

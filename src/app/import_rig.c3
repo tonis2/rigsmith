@@ -122,21 +122,26 @@ fn void AppState.adopt_source_rig(&self)
 }
 
 <*
- Whether the open mesh's file carries a rig to import.
-
- Cheap enough to ask on every open: the header of a .glb names its skins, and
- nothing here loads a buffer.
+ Whether `path` carries a skin in its header (no buffers loaded).
 *>
-fn bool AppState.source_carries_rig(&self)
+fn bool file_carries_rig(String path)
 {
-	if (self.source_path.len == 0) return false;
+	if (path.len == 0) return false;
 
-	gltf::GltfStream? stream = gltf::open(self.source_path, mem);
+	gltf::GltfStream? stream = gltf::open(path, mem);
 	if (catch stream) return false;
 	defer stream.close();
 
 	return stream.gltf.skins.len() > 0;
 }
+
+<*
+ Whether the open mesh's file carries a rig to import.
+
+ Cheap enough to ask on every open: the header of a .glb names its skins, and
+ nothing here loads a buffer.
+*>
+fn bool AppState.source_carries_rig(&self) => file_carries_rig(self.source_path);
 
 <*
  Replace the document with the rig the mesh's own file carries, and take its
@@ -163,7 +168,7 @@ fn bool AppState.source_carries_rig(&self)
 *>
 fn bool AppState.import_rig_from_source(&self)
 {
-	if (self.source_path.len == 0 || !self.has_mesh()) return false;
+	if (self.source_path.len == 0) return false;
 
 	gltf::GltfStream? opened = gltf::open(self.source_path, mem);
 	if (catch opened) return false;
@@ -315,6 +320,12 @@ fn bool AppState.import_rig_from_source(&self)
 		self.@notice("imported %d joints, %d bones and the file's own weights%s%s%s%s",
 			joints, bones,
 			dynamic > 0 ? " · and its physics" : "", limits, clips_note,
+			replaced > 0 ? " · replaced the rig that was here" : "");
+	}
+	else if (!self.has_mesh())
+	{
+		self.@notice("imported %d joints and %d bones%s%s%s · skeleton only (no mesh)%s",
+			joints, bones, dynamic > 0 ? " · and its physics" : "", limits, clips_note,
 			replaced > 0 ? " · replaced the rig that was here" : "");
 	}
 	else

@@ -985,7 +985,7 @@ fn bool AppState.activate_asset(&self, usz row)
 	// click opens it.
 	if (entry.kind == AssetKind.MODEL)
 	{
-		if (!self.has_mesh() && self.character_count() == 1)
+		if (!self.has_mesh() && self.doc.dots.len() == 0 && self.character_count() == 1)
 		{
 			self.request_open(entry.file);
 			return true;

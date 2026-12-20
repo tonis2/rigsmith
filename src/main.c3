@@ -241,7 +241,7 @@ fn int main(String[] args)
 	rig::TriMesh geometry = {};
 	if (mesh_path.len > 0)
 	{
-		rig::TriMesh? loaded = rig::load_gltf(mem, mesh_path);
+		rig::TriMesh? loaded = load_gltf_or_rig(mem, mesh_path);
 		if (catch error = loaded)
 		{
 			io::eprintfn("rigsmith: could not load %s: %s", mesh_path, error);

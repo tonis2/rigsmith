@@ -228,6 +228,18 @@ fn rig::Bounds Character.world_bounds(&self)
 {
 	// One read from the level has no mesh: the level copy's box stands in.
 	if (self.level_read) return placed_box(self.stage_bounds, self.placement(), self.drawn_scale());
+	if (!self.has_mesh() && self.doc.dots.len() > 0)
+	{
+		Vec3 first = self.dot_position(self.doc.dots[0]);
+		rig::Bounds box = { .min = first, .max = first };
+		foreach (dot : self.doc.dots.array_view())
+		{
+			Vec3 at = self.dot_position(dot);
+			box.min = math::min(box.min, at);
+			box.max = math::max(box.max, at);
+		}
+		return placed_box(box, self.placement(), self.drawn_scale());
+	}
 	return placed_bounds(&self.geometry, self.placement(), self.drawn_scale());
 }
 
@@ -352,7 +364,7 @@ fn usz AppState.add_character(&self, rig::TriMesh geometry, String path)
 	for (usz i = 0; i < self.character_count(); i++)
 	{
 		Character* c = self.character(i);
-		if (!c.has_mesh()) continue;
+		if (!c.has_mesh() && c.doc.dots.len() == 0) continue;
 		rig::Bounds b = c.world_bounds();
 		taken = found ? (rig::Bounds){ math::min(taken.min, b.min), math::max(taken.max, b.max) } : b;
 		found = true;
@@ -365,7 +377,7 @@ fn usz AppState.add_character(&self, rig::TriMesh geometry, String path)
 	self.focus = new_character({}, "", {}, {}, {}, false);
 	self.load_mesh(geometry, path, reframe: false);
 
-	if (found && self.has_mesh() && self.doc.model_transform.location == (Vec3){})
+	if (found && (self.has_mesh() || self.doc.dots.len() > 0) && self.doc.model_transform.location == (Vec3){})
 	{
 		rig::Bounds mine = self.world_bounds();
 		float gap = math::max(taken.max.x - taken.min.x, mine.max.x - mine.min.x) * 0.25f;
@@ -603,6 +615,22 @@ fn void AppState.request_add_character(&self, String path)
 }
 
 <*
+ Load a .gltf/.glb's triangle mesh, or an empty `TriMesh` when it has no
+ triangles but carries a skin (a skeleton-only motion capture file). Files with
+ neither triangles nor a skin still fail with `rig::NO_TRIANGLES`.
+*>
+fn rig::TriMesh? load_gltf_or_rig(Allocator allocator, String path)
+{
+	rig::TriMesh? loaded = rig::load_gltf(allocator, path);
+	if (catch error = loaded)
+	{
+		if (error == rig::NO_TRIANGLES && file_carries_rig(path)) return {};
+		return error~;
+	}
+	return loaded;
+}
+
+<*
  Bring in the model `request_add_character` asked for. With no model open yet
  it is simply opened: there is nobody for it to stand beside.
 *>
@@ -614,14 +642,14 @@ fn void AppState.service_pending_add(&self)
 	if (path.len == 0) return;
 	if (!self.focus_may_move()) return;
 
-	rig::TriMesh? loaded = rig::load_gltf(mem, path);
+	rig::TriMesh? loaded = load_gltf_or_rig(mem, path);
 	if (catch error = loaded)
 	{
 		self.@notice("could not open %s: %s", file_stem(path), error);
 		self.refresh_ui();
 		return;
 	}
-	if (!self.has_mesh() && self.character_count() == 1)
+	if (!self.has_mesh() && self.doc.dots.len() == 0 && self.character_count() == 1)
 	{
 		self.load_mesh(loaded, path);
 		self.remember_project(path);
@@ -648,7 +676,7 @@ fn void AppState.service_pending_add(&self)
 *>
 fn bool AppState.open_model_file(&self, String path)
 {
-	rig::TriMesh? loaded = rig::load_gltf(mem, path);
+	rig::TriMesh? loaded = load_gltf_or_rig(mem, path);
 	if (catch error = loaded)
 	{
 		self.@notice("could not open %s: %s", base_name(path), error);

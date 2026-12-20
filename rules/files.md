@@ -44,3 +44,8 @@
 - **Rule:** files dropped onto the window take the same door as File › Import .glb (`import_glb`): each `.glb` or `.gltf` (in any case) opens as a character (loaded into an empty scene, added beside the cast otherwise, or focused when already open), as the level behind the scene, or refused with a notice if it is a cutscene file. Dropping several files brings every `.glb` / `.gltf` in order, ignoring non-glTF neighbours (such as a sidecar `.rigsmith.json` dragged beside its `.glb`); a drop with no `.glb` or `.gltf` says so in a notice.
 - **Why:** dragging a model from a file manager or browser download bar should be a shortcut to Import, not a second way to open that drops unsaved work or misreads a level.
 - **Tests:** the drop checks in `test/level_test.c3`.
+
+## A skeleton-only .glb opens as a rig
+- **Rule:** `open_model_file`, `service_pending_add`, and the command line all load through `load_gltf_or_rig`. When `rig::load_gltf` returns `NO_TRIANGLES` on a file that carries a skin (`file_carries_rig`), it returns an empty `TriMesh` so the file opens with its joints, bones, plan, physics, limits and driving clips imported and bound, and `Character.world_bounds` falls back to its joints so the camera frames it. A file with neither triangles nor a skin is still refused with `NO_TRIANGLES`.
+- **Why:** motion-capture exports carry a skeleton and animation with no mesh, and Rigsmith already draws and plays rigs with no mesh.
+- **Tests:** `test/skeleton_only_glb_test.c3`.
