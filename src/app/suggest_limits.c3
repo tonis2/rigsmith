@@ -270,8 +270,8 @@ fn bool AppState.sweep_touches(&self, SweepTest* test, SwingWay way, float angle
 		if (!record && test.resting.contains(key)) continue;
 		collision::TriangleVerts one = self.deformed_surface.deformed_triangle(pair.a, self.skin, posed, generation);
 		collision::TriangleVerts other = self.deformed_surface.deformed_triangle(pair.b, self.skin, posed, generation);
-		if (triangles_apart_by_plane(one, other, test.clearance)) continue;
-		if (triangle_gap(one, other).distance > test.clearance) continue;
+		if (collision::triangles_apart_by_plane(one, other, test.clearance)) continue;
+		if (collision::triangle_gap(one, other).distance > test.clearance) continue;
 		if (!record) return true;
 		test.resting.add(key);
 		touched = true;

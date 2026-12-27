@@ -216,13 +216,7 @@ fn usz dot_slot(Dot[] dots, uint id) @private
 *>
 fn void sharpen_weights(float[] dense, float gamma)
 {
-	if (gamma <= 0.0f || gamma == 1.0f) return;
-	foreach (&weight : dense)
-	{
-		// Zero and one are their own powers, and skipping them costs a comparison
-		// against a libm call on the two values a bind is mostly made of.
-		if (*weight > 0.0f && *weight != 1.0f) *weight = math::pow(*weight, gamma);
-	}
+	rig::sharpen_weights(dense, gamma);
 }
 
 <*
@@ -244,20 +238,7 @@ fn void sharpen_weights(float[] dense, float gamma)
 *>
 fn void normalise_loud_rows(float[] dense, usz bones)
 {
-	if (bones == 0 || dense.len % bones != 0) return;
-	for (usz at = 0; at < dense.len; at += bones)
-	{
-		float[] row = dense[at:bones];
-		float sum = 0.0f;
-		float largest = 0.0f;
-		foreach (weight : row)
-		{
-			sum += weight;
-			largest = math::max(largest, weight);
-		}
-		if (!(sum > 0.0f) || largest <= SHARPEN_SCORE_CEILING) continue;
-		foreach (&weight : row) *weight /= sum;
-	}
+	rig::normalise_loud_rows(dense, bones, SHARPEN_SCORE_CEILING);
 }
 
 <*

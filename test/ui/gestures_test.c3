@@ -2618,40 +2618,35 @@ fn void shift_click_builds_a_selection() @test
 *>
 fn void a_key_held_as_the_keyboard_leaves_is_let_go() @test
 {
-	$if env::LINUX:
-		c3w::WaylandWindow window;
-		window.event_map.init(mem);
-		defer window.event_map.free();
-		window.event_map.set(LEFT_ALT, true);
-		window.event_map.set(LEFT_SHIFT, true);
-		window.event_map.set(LEFT_MOUSE, true);
+	c3w::InputState input;
+	input.init(mem);
+	defer input.free();
+	input.keys.set(LEFT_ALT, true);
+	input.keys.set(LEFT_SHIFT, true);
+	input.keys.set(LEFT_MOUSE, true);
 
-		c3w::kbLeave(&window, null, 0, null);
+	input.release_keys();
 
-		test::@check(!window.event_map.is_pressed(LEFT_ALT), "Alt stayed down after the keyboard left");
-		test::@check(!window.event_map.is_pressed(LEFT_SHIFT), "Shift stayed down after the keyboard left");
-		test::@check(window.event_map.is_pressed(LEFT_MOUSE), "the mouse button went with the keyboard");
-		usz released = 0;
-		foreach (event : window.event_log.view()) if (event.type == KEY_RELEASED) released++;
-		test::@check(released == 2, "%d key releases logged, not one for each held key", released);
-	$endif
+	test::@check(!input.keys.is_pressed(LEFT_ALT), "Alt stayed down after the keyboard left");
+	test::@check(!input.keys.is_pressed(LEFT_SHIFT), "Shift stayed down after the keyboard left");
+	test::@check(input.keys.is_pressed(LEFT_MOUSE), "the mouse button went with the keyboard");
+	usz released = 0;
+	foreach (event : input.event_log.view()) if (event.type == KEY_RELEASED) released++;
+	test::@check(released == 2, "%d key releases logged, not one for each held key", released);
 }
 
-// X11 says the same with a FocusOut: a held key is let go, a held button is not.
+// Releasing keys on focus loss clears held keys while keeping mouse buttons down.
 fn void a_key_held_as_x11_focus_goes_is_let_go() @test
 {
-	$if env::LINUX:
-		c3w::X11Window window;
-		window.event_map.init(mem);
-		defer window.event_map.free();
-		window.event_map.set(LEFT_ALT, true);
-		window.event_map.set(LEFT_MOUSE, true);
+	c3w::InputState input;
+	input.init(mem);
+	defer input.free();
+	input.keys.set(LEFT_ALT, true);
+	input.keys.set(LEFT_MOUSE, true);
 
-		c3w::KeyPressEvent focus_out = { .type = 10 };
-		c3w::x11_handleEvent(&window, &focus_out);
+	input.release_keys();
 
-		test::@check(!window.event_map.is_pressed(LEFT_ALT), "Alt stayed down after focus left");
-		test::@check(window.event_map.is_pressed(LEFT_MOUSE), "the mouse button went with the focus");
-		test::@check(window.event_log.view().len == 1, "%d events logged, not one key release", window.event_log.view().len);
-	$endif
+	test::@check(!input.keys.is_pressed(LEFT_ALT), "Alt stayed down after focus left");
+	test::@check(input.keys.is_pressed(LEFT_MOUSE), "the mouse button went with the focus");
+	test::@check(input.event_log.view().len == 1, "%d events logged, not one key release", input.event_log.view().len);
 }

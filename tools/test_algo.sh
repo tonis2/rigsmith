@@ -3,7 +3,7 @@
 # and test/algo are compiled. Arguments go to c3c, such as --test-filter name.
 cd "$(dirname "$0")/.." || exit 1
 
-libs="--libdir libs/three/lib --lib gltf --lib collision --lib image"
+libs="--libdir libs/three/lib --libdir libs --lib gltf --lib collision --lib rig --lib image"
 lower=$(find src/model src/algo src/format -name '*.c3')
 tests=$(find test/algo -name '*.c3')
 

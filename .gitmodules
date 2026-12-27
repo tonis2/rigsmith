@@ -2,3 +2,7 @@
 	path = libs/three
 	url = git@github.com:tonis2/three.c3.git
 	branch = main
+[submodule "libs/rig.c3l"]
+	path = libs/rig.c3l
+	url = https://github.com/tonis2/rig.c3l.git
+	branch = main

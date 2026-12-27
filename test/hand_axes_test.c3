@@ -347,7 +347,7 @@ fn void using_the_bones_axes_keeps_what_the_table_allows() @test
 	table.axes[2] = { .allowed = true, .minimum = -0.3f, .maximum = 0.4f };
 	crig::JointLimitFrame derived = helpers::frame_of(&app.doc, joint);
 
-	JointAxisLimit[3] quarter;
+	crig::JointAxisLimit[3] quarter;
 	foreach (usz q, degrees : (float[]){ 90.0f, 180.0f, 270.0f, 100.0f })
 	{
 		crig::JointRotationLimits saved = table;

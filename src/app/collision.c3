@@ -242,8 +242,8 @@ fn CollisionContact AppState.nearest_collision_contact(
 		collision::TriangleVerts other = self.deformed_surface.deformed_triangle(pair.b, self.skin, palette, generation);
 		// The planes first: most candidates are boxes that overlap around
 		// triangles that do not, and the exact distance is fifteen tests.
-		if (triangles_apart_by_plane(one, other, clearance)) continue;
-		TriangleGap gap = triangle_gap(one, other);
+		if (collision::triangles_apart_by_plane(one, other, clearance)) continue;
+		collision::TriangleGap gap = collision::triangle_gap(one, other);
 		if (gap.distance > clearance) continue;
 		if (nearest.hit && gap.distance >= nearest.gap.distance) continue;
 		nearest = { .hit = true, .pair = pair, .gap = gap };

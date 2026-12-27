@@ -69,7 +69,7 @@ fn float display_scale()
 	c3w::Window* window = engine.viewer();
 	if (window == null) return 1.0f;
 
-	float scale = window.get_scale();
+	float scale = window.scale();
 	return scale > 0.0f ? scale : 1.0f;
 }
 

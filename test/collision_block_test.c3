@@ -148,7 +148,7 @@ fn float Pivot.gap(&self)
 				posed[self.indices[arm * 3]], posed[self.indices[arm * 3 + 1]], posed[self.indices[arm * 3 + 2]] };
 			collision::TriangleVerts other = {
 				posed[self.indices[base * 3]], posed[self.indices[base * 3 + 1]], posed[self.indices[base * 3 + 2]] };
-			nearest = math::min(nearest, crig::triangle_distance(one, other));
+			nearest = math::min(nearest, collision::triangle_distance(one, other));
 		}
 	}
 	return nearest;
@@ -404,24 +404,24 @@ fn void the_plane_test_only_ever_clears_pairs_the_exact_distance_would() @test
 	collision::TriangleVerts floor = { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 0, 1 } };
 	// Parallel and above by 0.3: apart by any clearance under that.
 	collision::TriangleVerts above = { { 0, 0.3f, 0 }, { 1, 0.3f, 0 }, { 0, 0.3f, 1 } };
-	test::@check(crig::triangles_apart_by_plane(floor, above, 0.1f), "a triangle 0.3 above the plane was not read as apart");
-	test::@check(!crig::triangles_apart_by_plane(floor, above, 0.3f), "a triangle exactly a clearance away was read as apart");
-	test::@check(!crig::triangles_apart_by_plane(floor, above, 0.5f), "a triangle within the clearance was read as apart");
+	test::@check(collision::triangles_apart_by_plane(floor, above, 0.1f), "a triangle 0.3 above the plane was not read as apart");
+	test::@check(!collision::triangles_apart_by_plane(floor, above, 0.3f), "a triangle exactly a clearance away was read as apart");
+	test::@check(!collision::triangles_apart_by_plane(floor, above, 0.5f), "a triangle within the clearance was read as apart");
 	// Tilted through the floor's plane: nothing the planes can say, and the
 	// exact distance agrees the two touch.
 	collision::TriangleVerts through = { { 0.2f, -0.1f, 0.2f }, { 0.4f, 0.4f, 0.2f }, { 0.2f, 0.4f, 0.4f } };
-	test::@check(!crig::triangles_apart_by_plane(floor, through, 0.05f), "a triangle crossing the plane was read as apart");
-	test::@check(crig::triangle_distance(floor, through) == 0.0f, "the crossing pair is not at distance zero");
+	test::@check(!collision::triangles_apart_by_plane(floor, through, 0.05f), "a triangle crossing the plane was read as apart");
+	test::@check(collision::triangle_distance(floor, through) == 0.0f, "the crossing pair is not at distance zero");
 	// Either plane may decide, whichever side it is passed on.
 	collision::TriangleVerts tilted = { { 2, 0.5f, 0 }, { 3, 0.5f, 0 }, { 2, 0.5f, 1 } };
-	test::@check(crig::triangles_apart_by_plane(floor, tilted, 0.2f) && crig::triangles_apart_by_plane(tilted, floor, 0.2f),
+	test::@check(collision::triangles_apart_by_plane(floor, tilted, 0.2f) && collision::triangles_apart_by_plane(tilted, floor, 0.2f),
 		"a parallel triangle half a unit up was not read as apart");
 	// A degenerate triangle has no plane and decides nothing; the other's
 	// plane still can, and two of them cannot.
 	collision::TriangleVerts line = { { 0, 1, 0 }, { 1, 1, 0 }, { 2, 1, 0 } };
 	collision::TriangleVerts other_line = { { 0, 2, 0 }, { 1, 2, 0 }, { 2, 2, 0 } };
-	test::@check(crig::triangles_apart_by_plane(line, floor, 0.1f), "the floor's plane did not decide against a degenerate triangle");
-	test::@check(!crig::triangles_apart_by_plane(line, other_line, 0.1f), "two degenerate triangles were read as apart");
+	test::@check(collision::triangles_apart_by_plane(line, floor, 0.1f), "the floor's plane did not decide against a degenerate triangle");
+	test::@check(!collision::triangles_apart_by_plane(line, other_line, 0.1f), "two degenerate triangles were read as apart");
 }
 
 fn void a_turn_of_the_root_moves_the_whole_skin_and_is_not_tested() @test

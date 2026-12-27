@@ -221,7 +221,7 @@ fn CollisionPolicy build_collision_policy(
 		if (out.regions_neighbor(surface.region_for_triangle(pair.a), surface.region_for_triangle(pair.b))) continue;
 		if (out.shares_influence(pair)) continue;
 		if (out.welds.len > 0 && out.shares_topology(surface, pair)) continue;
-		float gap = triangle_distance(surface.rest_triangle(pair.a), surface.rest_triangle(pair.b));
+		float gap = collision::triangle_distance(surface.rest_triangle(pair.a), surface.rest_triangle(pair.b));
 		if (gap <= out.clearance) contacts.push(pair);
 	}
 	if (contacts.len() > 0)

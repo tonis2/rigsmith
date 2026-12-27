@@ -120,38 +120,38 @@ fn void triangle_distance_reads_every_feature_pair_and_zero_for_a_crossing() @te
 	collision::TriangleVerts flat = { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
 
 	collision::TriangleVerts lifted = { { 0, 0, 0.5f }, { 1, 0, 0.5f }, { 0, 1, 0.5f } };
-	test::@check(math::is_approx(crig::triangle_distance(flat, lifted), 0.5f, 1e-5f),
-		"parallel copies half a unit apart read %.4f", crig::triangle_distance(flat, lifted));
+	test::@check(math::is_approx(collision::triangle_distance(flat, lifted), 0.5f, 1e-5f),
+		"parallel copies half a unit apart read %.4f", collision::triangle_distance(flat, lifted));
 
 	// A vertex over the face's interior: the nearest feature is vertex–face.
 	collision::TriangleVerts hovering = { { 0.2f, 0.2f, 0.3f }, { 2, 2, 1 }, { 2, -1, 1 } };
-	test::@check(math::is_approx(crig::triangle_distance(flat, hovering), 0.3f, 1e-5f),
-		"a vertex 0.3 over the face read %.4f", crig::triangle_distance(flat, hovering));
-	test::@check(math::is_approx(crig::triangle_distance(hovering, flat), 0.3f, 1e-5f), "the distance is not symmetric");
+	test::@check(math::is_approx(collision::triangle_distance(flat, hovering), 0.3f, 1e-5f),
+		"a vertex 0.3 over the face read %.4f", collision::triangle_distance(flat, hovering));
+	test::@check(math::is_approx(collision::triangle_distance(hovering, flat), 0.3f, 1e-5f), "the distance is not symmetric");
 
 	// An edge running level over the face: edge–edge where it crosses the rim.
 	collision::TriangleVerts spanning = { { 0.5f, -1, 0.25f }, { 0.5f, 2, 0.25f }, { 0.5f, 2, 3 } };
-	test::@check(math::is_approx(crig::triangle_distance(flat, spanning), 0.25f, 1e-5f),
-		"an edge a quarter over the face read %.4f", crig::triangle_distance(flat, spanning));
+	test::@check(math::is_approx(collision::triangle_distance(flat, spanning), 0.25f, 1e-5f),
+		"an edge a quarter over the face read %.4f", collision::triangle_distance(flat, spanning));
 
 	// An edge straight through the face, with no vertex of either near the other.
 	collision::TriangleVerts piercing = { { 0.2f, 0.2f, -1 }, { 0.2f, 0.2f, 1 }, { 3, 3, 1 } };
-	test::@check(crig::triangles_cross(flat, piercing), "an edge through the face was not a crossing");
-	test::@check(crig::triangle_distance(flat, piercing) == 0.0f, "a crossing did not read as zero");
-	test::@check(crig::triangle_distance(piercing, flat) == 0.0f, "a crossing found one way round was missed the other");
+	test::@check(collision::triangles_cross(flat, piercing), "an edge through the face was not a crossing");
+	test::@check(collision::triangle_distance(flat, piercing) == 0.0f, "a crossing did not read as zero");
+	test::@check(collision::triangle_distance(piercing, flat) == 0.0f, "a crossing found one way round was missed the other");
 
 	// Coplanar: overlapping reads zero from the feature search alone, apart is apart.
 	collision::TriangleVerts overlapping = { { 0.1f, 0.1f, 0 }, { 2, 0.1f, 0 }, { 0.1f, 2, 0 } };
-	test::@check(!crig::triangles_cross(flat, overlapping), "coplanar overlap was reported as an edge crossing");
-	test::@check(math::is_approx(crig::triangle_distance(flat, overlapping), 0.0f, 1e-5f),
-		"coplanar overlap read %.6f, not zero", crig::triangle_distance(flat, overlapping));
+	test::@check(!collision::triangles_cross(flat, overlapping), "coplanar overlap was reported as an edge crossing");
+	test::@check(math::is_approx(collision::triangle_distance(flat, overlapping), 0.0f, 1e-5f),
+		"coplanar overlap read %.6f, not zero", collision::triangle_distance(flat, overlapping));
 	collision::TriangleVerts beside = { { 2, 0, 0 }, { 3, 0, 0 }, { 2, 1, 0 } };
-	test::@check(math::is_approx(crig::triangle_distance(flat, beside), 1.0f, 1e-5f),
-		"coplanar triangles a unit apart read %.4f", crig::triangle_distance(flat, beside));
+	test::@check(math::is_approx(collision::triangle_distance(flat, beside), 1.0f, 1e-5f),
+		"coplanar triangles a unit apart read %.4f", collision::triangle_distance(flat, beside));
 
 	// Touching at a vertex is a distance of zero, however it is found.
 	collision::TriangleVerts touching = { { 1, 0, 0 }, { 2, 0, 1 }, { 2, 1, 1 } };
-	test::@check(crig::triangle_distance(flat, touching) == 0.0f, "a shared corner did not read as zero");
+	test::@check(collision::triangle_distance(flat, touching) == 0.0f, "a shared corner did not read as zero");
 }
 
 // ---------------------------------------------------------------------------
@@ -207,7 +207,7 @@ fn void the_rest_pose_yields_no_candidates_and_names_its_modelled_contacts() @te
 	test::eq(counts.total(), (usz)raw.len);
 	foreach (pair : kept)
 	{
-		float gap = crig::triangle_distance(surface.rest_triangle(pair.a), surface.rest_triangle(pair.b));
+		float gap = collision::triangle_distance(surface.rest_triangle(pair.a), surface.rest_triangle(pair.b));
 		test::@check(gap > CLEARANCE, "candidate %d–%d is %.3f apart at rest, within the clearance", pair.a, pair.b, gap);
 		test::@check(pair_regions(surface, pair, 0, 2), "a candidate at rest between regions %d and %d",
 			surface.region_for_triangle(pair.a), surface.region_for_triangle(pair.b));
@@ -226,7 +226,7 @@ fn void the_rest_pose_yields_no_candidates_and_names_its_modelled_contacts() @te
 				"a pair within A, or between A and B, reads %s", reading);
 		}
 		if (!pair_regions(surface, pair, 0, 2)) continue;
-		float gap = crig::triangle_distance(surface.rest_triangle(pair.a), surface.rest_triangle(pair.b));
+		float gap = collision::triangle_distance(surface.rest_triangle(pair.a), surface.rest_triangle(pair.b));
 		if (gap <= CLEARANCE) contacts++;
 		test::@check((gap <= CLEARANCE) == (reading == REST_CONTACT),
 			"an A–C pair %.3f apart at rest reads %s", gap, reading);
@@ -500,7 +500,7 @@ fn void a_split_seam_reads_as_shared_topology_given_the_welds() @test
 		"the faces did not land on the regions the check wants: %d and %d",
 		surface.region_for_triangle(0), surface.region_for_triangle(6));
 	test::@check(!surface.triangles_share_vertex(0, 6), "the split faces share an index after all");
-	test::@check(math::is_approx(crig::triangle_distance(surface.rest_triangle(0), surface.rest_triangle(6)), 0.0f, 1e-5f),
+	test::@check(math::is_approx(collision::triangle_distance(surface.rest_triangle(0), surface.rest_triangle(6)), 0.0f, 1e-5f),
 		"the crease is not at distance zero");
 
 	crig::CollisionPolicy by_index = crig::build_collision_policy(&surface, parents[..], dot_ids[..], CLEARANCE);

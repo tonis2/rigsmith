@@ -4,7 +4,7 @@
 	"authors": [],
 	"version": "0.1.0",
 	"dependency-search-paths": ["libs-dev", "libs/three/lib", "libs"],
-	"dependencies": ["vk", "c3w", "gltf", "image", "collision", "fastjs", "mcp", "ktx", "font", "cui", "shady", "llm"],
+	"dependencies": ["vk", "c3w", "gltf", "image", "collision", "rig", "fastjs", "mcp", "ktx", "font", "cui", "shady", "openxr", "grpc", "llm"],
 	"features": [],
 	"wincrt": "dynamic",
 	"script-dir": "./",
@@ -22,6 +22,7 @@
 				"libs/three/src/render/**",
 				"libs/three/src/scene/**",
 				"libs/three/src/shader/**",
+				"libs/three/src/xr/**",
 				"libs/three/src/advice.c3",
 				"libs/three/src/paths.c3",
 				"libs/three/src/reload.c3"
@@ -29,7 +30,7 @@
 		},
 		"make-anims": {
 			"type": "executable",
-			"dependencies-override": ["gltf", "collision", "image"],
+			"dependencies-override": ["gltf", "collision", "rig", "image"],
 			"sources": ["src/model/**", "src/algo/**", "src/format/**", "tools/**"]
 		}
 	},

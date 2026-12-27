@@ -1318,7 +1318,7 @@ fn void p6_check_constraint_graph(
 		&& helpers::near3(child_frame.world_position(), pivot, 1e-4f),
 		"%s attachment pair does not replay at the target pivot", names[joint]);
 	JointConstraint expected = constraints.joints[joint];
-	JointLimitFrame base = crig::joint_limit_frame_by_index(skeleton, joint,
+	crig::JointLimitFrame base = crig::joint_limit_frame_by_index(skeleton, joint,
 		expected.primary_child);
 	Quaternionf frame = expected.frame_intent.has_adjustment()
 		? base.rotation.mul(expected.frame_adjustment).normalize()
@@ -1345,7 +1345,7 @@ fn void p6_check_constraint_graph(
 			"%s contains a coupled or duplicate angular row", names[joint]);
 		if (axis < 0 || seen[(usz)axis]) continue;
 		seen[(usz)axis] = true;
-		JointAxisLimit wanted = expected.axes[(usz)axis];
+		crig::JointAxisLimit wanted = expected.axes[(usz)axis];
 		float minimum = wanted.allowed ? wanted.minimum : wanted.locked;
 		float maximum = wanted.allowed ? wanted.maximum : wanted.locked;
 		test::@check(math::is_approx(limit.min, minimum, 1e-5f) && math::is_approx(limit.max, maximum, 1e-5f),

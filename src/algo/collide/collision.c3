@@ -97,7 +97,7 @@ struct CollisionContact
 {
 	bool hit;
 	DeformedTrianglePair pair;
-	TriangleGap gap;
+	collision::TriangleGap gap;
 }
 
 <*
