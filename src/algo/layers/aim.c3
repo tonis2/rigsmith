@@ -496,34 +496,13 @@ fn bool aim_time_listed(float[] times, float time) @local
  Hands a joint's candidate local rotation back inside its limits. `ctx` is the
  provider's own state; `joint` indexes the skeleton the aim runs on.
 *>
-alias AimClamp = fn Quaternionf(void* ctx, usz joint, Quaternionf local);
+alias AimClamp = rig::JointClamp;
 
-<*
- The shortest turn carrying `from` onto `to`: `bone_carry`, except that when the
- two are antiparallel the half-turn is about `up` (the joint's own up axis) so a
- head told to look straight behind turns about its spine and not about a random
- perpendicular. Identity for a missing or non-finite direction.
-*>
-fn Quaternionf aim_carry(Vec3 from, Vec3 to, Vec3 up)
-{
-	if (!aim_finite(from) || !aim_finite(to)) return quaternion::IDENTITY;
-	if (from.length_sq() < 1.0e-12f || to.length_sq() < 1.0e-12f) return quaternion::IDENTITY;
+fn Quaternionf aim_carry(Vec3 from, Vec3 to, Vec3 up) => rig::aim_carry(from, to, up);
 
-	Vec3 a = from.normalize();
-	Vec3 b = to.normalize();
-	if (a.cross(b).length() < 1.0e-6f && a.dot(b) < 0.0f)
-	{
-		Vec3 square = up - a * up.dot(a);
-		if (!aim_finite(up) || square.length_sq() < 1.0e-8f) return bone_carry(from, to);
-		return quaternion::from_axis_angle{float}(square.normalize(), (float)math::PI);
-	}
-	return bone_carry(from, to);
-}
+fn Quaternionf slerp_short(Quaternionf a, Quaternionf b, float t) => rig::slerp_short(a, b, t);
 
 fn bool aim_finite(Vec3 v) @local => math::is_finite(v.x) && math::is_finite(v.y) && math::is_finite(v.z);
-
-// The shortest-arc slerp, normalized: the stdlib's slerp takes the short way but leaves its length.
-fn Quaternionf slerp_short(Quaternionf a, Quaternionf b, float t) => a.slerp(b, t).normalize();
 
 <*
  The joints one aim turns: `joint` first, then its parents, at most `spread`

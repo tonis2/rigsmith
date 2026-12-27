@@ -270,143 +270,24 @@ struct AnimKeyframe
  axis is equally short; one is picked, which is as good an answer as exists for
  a rig built pointing the other way.
 *>
-fn Quaternionf bone_carry(Vec3 from, Vec3 to)
-{
-	if (from.length_sq() < 1.0e-12f || to.length_sq() < 1.0e-12f) return quaternion::IDENTITY;
+fn Quaternionf bone_carry(Vec3 from, Vec3 to) => rig::bone_carry(from, to);
 
-	Vec3 a = from.normalize();
-	Vec3 b = to.normalize();
-	Vec3 cross = a.cross(b);
-	float sine = cross.length();
-	float cosine = a.dot(b);
+fn Quaternionf figure_heading(Quaternionf turn) => rig::figure_heading(turn);
 
-	if (sine < 1.0e-6f)
-	{
-		if (cosine > 0.0f) return quaternion::IDENTITY;
-		// Half a turn about anything square to the bone. The cross product with
-		// whichever world axis the bone leans on least is square to it and cannot
-		// come out near zero.
-		Vec3 world = math::abs(a.x) < 0.9f ? (Vec3){ 1, 0, 0 } : (Vec3){ 0, 1, 0 };
-		return quaternion::from_axis_angle{float}(a.cross(world).normalize(), (float)math::PI);
-	}
-
-	// atan2 rather than acos: it stays accurate for the small corrections that
-	// two similar rigs produce, where acos loses most of its precision.
-	return quaternion::from_axis_angle{float}(cross / sine, math::atan2(sine, cosine));
-}
-
-<*
- A turn's part about the vertical: the heading of a figure whose root turns by
- it. Identity for a turn with none to give (a half turn about a level axis).
-*>
-fn Quaternionf figure_heading(Quaternionf turn)
-{
-	float length = math::sqrt(turn.v.y * turn.v.y + turn.v.w * turn.v.w);
-	if (length < 1.0e-6f) return quaternion::IDENTITY;
-	return { .v = { 0, turn.v.y / length, 0, turn.v.w / length } };
-}
-
-<*
- A clip's world turn `authored`, recorded against `source`, carried onto a rig
- whose bone is `target` (see `AnimTemplate.pose`).
-
- The carry rides the figure's `heading`, the root's turn about the vertical, so
- a clip of a figure facing a quarter turn round plays as it does facing forward,
- turned. An arm raised or lowered at rest (`rest_pose_differs`) is the source's
- pose: the target's bone is turned to point where the source's does.
-*>
 fn Quaternionf carried_turn(Quaternionf authored, Vec3 source, Vec3 target, Quaternionf heading)
-{
-	Quaternionf onto = bone_carry(source, target);
-	if (rest_pose_differs(source, target)) return authored.mul(onto.invert()).normalize();
-	Quaternionf ridden = heading.mul(onto).mul(heading.invert()).normalize();
-	return ridden.mul(authored).mul(onto.invert()).normalize();
-}
+	=> rig::carried_turn(authored, source, target, heading);
 
-// The world turn `carried_turn` takes to `carried`: its exact inverse.
 fn Quaternionf authored_turn(Quaternionf carried, Vec3 source, Vec3 target, Quaternionf heading)
-{
-	Quaternionf onto = bone_carry(source, target);
-	if (rest_pose_differs(source, target)) return carried.mul(onto).normalize();
-	Quaternionf ridden = heading.mul(onto).mul(heading.invert()).normalize();
-	return ridden.invert().mul(carried).mul(onto).normalize();
-}
+	=> rig::authored_turn(carried, source, target, heading);
 
-<*
- Whether a clip's bone and the target's differ at rest by an arm held at another
- height — the A-pose against the T-pose — rather than by how the two rigs are
- built.
+fn bool rest_pose_differs(Vec3 source, Vec3 target) => rig::rest_pose_differs(source, target);
 
- 	`if (rest_pose_differs(source_bone, target_bone)) { … }`
+const float REST_ALIGN_MIN = rig::REST_ALIGN_MIN;
+const float REST_ALIGN_AXIS = rig::REST_ALIGN_AXIS;
+const float REST_ALIGN_SIDEWAYS = rig::REST_ALIGN_SIDEWAYS;
 
- A clip carries its motion onto the target relative to each rig's own rest
- (`bone_carry`), which is right for everything a rig's builder decided: a
- clavicle drawn forward, a spine leaning back. It is wrong for one thing,
- which is the pose the figure was modelled standing in. A clip authored on a
- figure whose arms hang at forty-five degrees keys an idle as "the arms at
- rest", and carried relative to a T-posed target's rest, that idle holds the
- arms straight out. So for this one difference the target takes the source's
- pose: a bone that points sideways on both rigs, turned from the other's by
- more than `REST_ALIGN_MIN` about an axis within `REST_ALIGN_AXIS` of the
- figure's front — a sideways arm swung up or down, which is the whole of what
- separates an A-pose from a T-pose. Anything else is left to the carry.
-*>
-fn bool rest_pose_differs(Vec3 source, Vec3 target)
-{
-	if (source.length_sq() < 1.0e-12f || target.length_sq() < 1.0e-12f) return false;
-	Vec3 a = source.normalize();
-	Vec3 b = target.normalize();
-	if (math::min(math::abs(a.x), math::abs(b.x)) < REST_ALIGN_SIDEWAYS) return false;
-	Vec3 axis = a.cross(b);
-	float sine = axis.length();
-	if (math::atan2(sine, a.dot(b)) < REST_ALIGN_MIN) return false;
-	return math::abs(axis.z) / sine >= REST_ALIGN_AXIS;
-}
-
-// The least turn between two rigs' rest arms that counts as a different pose
-// rather than two builders placing a shoulder a little differently: ten
-// degrees. An A-pose is thirty to fifty.
-const float REST_ALIGN_MIN = 0.1745f;
-
-// How nearly the turn between the two arms has to be about the figure's front,
-// as the cosine of the angle between them: thirty degrees. A clavicle drawn
-// forward on one rig and not the other turns about an axis far off it.
-const float REST_ALIGN_AXIS = 0.866f;
-
-// How sideways a bone has to point on both rigs to be an arm: an arm hanging at
-// sixty degrees still points this far out. Both, because a joint that branches
-// measures its bone toward one of its children — a chest toward a clavicle —
-// and reads as sideways on one rig and upright on the other.
-const float REST_ALIGN_SIDEWAYS = 0.4f;
-
-<*
- A quaternion as the axis and angle a keyframe entry stores.
-
- 	`if (axis_angle_of(turn, &dot.axis, &dot.angle)) { … }`
-
- Normalized on the way through, and negated first when the scalar part is
- negative — the same turn written the short way round, so a small correction
- reads as a small angle rather than as very nearly a full revolution. That
- matters wherever an angle is shown to somebody or compared against a threshold.
-
- @return `False for a quaternion with no length, which names no rotation and cannot be normalized into one. The outputs are then left at rest.`
-*>
 fn bool axis_angle_of(Quaternionf turn, Vec3* axis, float* angle)
-{
-	*axis = { 0, 1, 0 };
-	*angle = 0;
-
-	float length = turn.length();
-	if (length < 1.0e-6f) return false;
-
-	Quaternionf unit = { .v = turn.v / length };
-	if (unit.v.w < 0.0f) unit = -unit;
-
-	Vec4 decomposed = unit.to_axis_angle();
-	*axis = decomposed.xyz;
-	*angle = decomposed.w;
-	return true;
-}
+	=> rig::axis_angle_of(turn, axis, angle);
 
 <*
  The rotation key this frame gives a named joint, or identity when it has none.
@@ -1578,15 +1459,7 @@ fn AnimKeyDot AnimTemplate.entry_at(self, String joint, float time)
 }
 
 // A unit quaternion's turn as a rotation vector: the axis times the angle.
-fn Vec3 rotation_vector(Quaternionf q)
-{
-	if (q.v.w < 0.0f) q = -q;
-	Vec3 axis = { q.v.x, q.v.y, q.v.z };
-	float s = axis.length();
-	if (s < 1.0e-9f) return axis * 2.0f;
-	float angle = 2.0f * (float)math::atan2(s, q.v.w);
-	return axis * (angle / s);
-}
+fn Vec3 rotation_vector(Quaternionf q) => rig::rotation_vector(q);
 
 // A phase folded into 0..1.
 fn float phase_wrapped(float phase) => phase - math::floor(phase);
