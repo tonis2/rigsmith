@@ -52,7 +52,7 @@ fn String foot_top_name(Fixture* f, String joint)
 	RigView view = f.app.open_rig(mem)!!;
 	defer view.free(mem);
 	String[] names = f.app.names_for(&view, f.app.editing);
-	GroundFloor level = crig::floor_of_solve(&view.skeleton, {}, 0.0f, false);
+	crig::GroundFloor level = crig::floor_of_solve(&view.skeleton, {}, 0.0f, false);
 	foreach (usz j, name : names)
 	{
 		if (name == joint) return names[level.foot_of(&view.skeleton, j)].tcopy();
@@ -150,7 +150,7 @@ fn void measure_grounded(Fixture* f, float* bob, float* sunk)
 	RigView view = f.app.open_rig(mem)!!;
 	defer view.free(mem);
 	float height = view.skeleton.height();
-	GroundFloor level = crig::floor_of_solve(&view.skeleton, {}, 0.0f, false);
+	crig::GroundFloor level = crig::floor_of_solve(&view.skeleton, {}, 0.0f, false);
 	usz root = 0;
 	while (view.skeleton.parents[root] >= 0) root = (usz)view.skeleton.parents[root];
 	AnimTemplate clip = *f.app.clip(ref);

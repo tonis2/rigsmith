@@ -1,10 +1,11 @@
 <* The pure half of src/app/repair.c3: no state, undo or notices. *>
 module crig;
 
+import rig;
 import std::math;
 
 // Seconds the pane's Smooth averages over: takes out jitter, keeps a step's shape.
-const float SMOOTH_DEFAULT_WINDOW = 0.1f;
+const float SMOOTH_DEFAULT_WINDOW = rig::SMOOTH_DEFAULT_WINDOW;
 
 <*
  The period range a take's cycle is looked for in when nobody says: from a fifth

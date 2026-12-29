@@ -20,13 +20,14 @@
 *>
 module crig;
 
+import rig;
 import std::math;
 import std::math::vector;
 import std::math::quaternion;
 
 // How finely the curve is read for the average, seconds: the import's own key
 // spacing for a generated clip.
-const float SMOOTH_STEP = 1.0f / 120.0f;
+const float SMOOTH_STEP = rig::SMOOTH_STEP;
 
 <*
  The clip with its keys' values smoothed. A deep copy; `source` is untouched.
@@ -76,21 +77,14 @@ fn AnimTemplate clip_smoothed(Allocator allocator, AnimTemplate source, String[]
 		}
 	}
 
-	// The Gaussian, its reach two standard deviations either side.
-	float sigma = window * 0.5f;
-	sz reach = (sz)math::ceil(window / SMOOTH_STEP);
-	float[] weights = alloc::new_array(mem, float, (sz)(2 * reach + 1));
+	sz reach = 0;
+	float[] weights = rig::smooth_gaussian_weights(mem, window, SMOOTH_STEP, &reach);
 	defer alloc::free(mem, weights);
-	for (sz i = -reach; i <= reach; i++)
-	{
-		float x = (float)i * SMOOTH_STEP / sigma;
-		weights[(usz)(i + reach)] = (float)math::exp(-0.5f * x * x);
-	}
 
 	bool whole = start < 0.0f || !(end > start);
 	foreach (&frame : out.keyframes)
 	{
-		float gain = whole ? 1.0f : smooth_range_gain(frame.time, start, end, window);
+		float gain = whole ? 1.0f : rig::smooth_range_gain(frame.time, start, end, window);
 		if (!(gain > 0.0f)) continue;
 		sz centre = (sz)math::round(frame.time / SMOOTH_STEP);
 		foreach (&dot : frame.dots)
@@ -106,7 +100,7 @@ fn AnimTemplate clip_smoothed(Allocator allocator, AnimTemplate source, String[]
 			float total = 0.0f;
 			for (sz i = -reach; i <= reach; i++)
 			{
-				usz s = smooth_sample(centre + i, samples, source.loop);
+				usz s = rig::smooth_sample_index(centre + i, samples, source.loop);
 				float w = weights[(usz)(i + reach)];
 				if (dot.keys_rotation())
 				{
@@ -120,37 +114,13 @@ fn AnimTemplate clip_smoothed(Allocator allocator, AnimTemplate source, String[]
 			if (!(total > 0.0f)) continue;
 			if (dot.keys_rotation())
 			{
-				Quaternionf calm = here.mul(from_rotation_vector(turned / total * gain)).normalize();
+				Quaternionf calm = here.mul(rig::from_rotation_vector(turned / total * gain)).normalize();
 				axis_angle_of(calm, &dot.axis, &dot.angle);
 			}
 			if (dot.keys_translation()) dot.move = dot.move + (slid / total - dot.move) * gain;
 		}
 	}
 	return out;
-}
-
-// The sample at index `i`, wrapped on a loop and held at the ends otherwise.
-fn usz smooth_sample(sz i, usz samples, bool loop) @local
-{
-	sz count = (sz)samples;
-	if (loop)
-	{
-		// The last sample is the first again on a loop, so the cycle is one shorter.
-		sz cycle = count > 1 ? count - 1 : 1;
-		sz wrapped = i % cycle;
-		if (wrapped < 0) wrapped += cycle;
-		return (usz)wrapped;
-	}
-	return (usz)math::clamp(i, (sz)0, count - 1);
-}
-
-// 1 inside the range, easing to 0 over `window` seconds outside it.
-fn float smooth_range_gain(float time, float start, float end, float window) @local
-{
-	if (time >= start && time <= end) return 1.0f;
-	float away = time < start ? start - time : time - end;
-	float x = math::clamp(1.0f - away / window, 0.0f, 1.0f);
-	return x * x * (3.0f - 2.0f * x);
 }
 
 // Whether the clip holds the joint at `time`: its ground window has it down, or a pin.
@@ -166,13 +136,4 @@ fn bool smooth_holds(AnimTemplate clip, String joint, float time) @local
 		if (pin.joint == joint && !pin.mute && pin.weight_at(time, clip.duration, clip.loop) > 0.0f) return true;
 	}
 	return false;
-}
-
-// The inverse of `rotation_vector`.
-fn Quaternionf from_rotation_vector(Vec3 v) @local
-{
-	float angle = v.length();
-	if (angle < 1.0e-9f) return { v.x * 0.5f, v.y * 0.5f, v.z * 0.5f, 1.0f };
-	float s = (float)math::sin(angle * 0.5f) / angle;
-	return { v.x * s, v.y * s, v.z * s, (float)math::cos(angle * 0.5f) };
 }
