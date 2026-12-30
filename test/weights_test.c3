@@ -3534,13 +3534,11 @@ fn void a_stray_on_a_torn_point_goes_from_both_copies() @test
 }
 
 <*
- A stray's joint stays on a vertex nothing else really holds. Taken off, the
- vertex would fall to the root, or ride whatever crumb is left at full share, and
- the fix would make the spike it was for. Top vertices 76, 77 and 78 are one
- island of K: B holds 76 fully, 77 not at all, and 78 by a crumb.
-
- Re-introduce: in `AppState.fix_strays`, take the joint off every vertex of the
- island, and 77 and 78 hold nothing real.
+ Standalone `fix_strays` keeps a stray's joint on a vertex nothing else really
+ holds, so it cannot empty the vertex or promote a crumb. `fix_weights` clears
+ sole-holder strays (and sub-`STRAY_REST_FLOOR` crumbs) and re-attaches them
+ via `fix_unused` in one undo step. Top vertices 76, 77 and 78 are one island
+ of K: B holds 76 fully, 77 not at all, and 78 by a crumb.
 *>
 fn void a_stray_keeps_its_joint_where_nothing_else_holds_the_vertex() @test
 {
@@ -3570,19 +3568,29 @@ fn void a_stray_keeps_its_joint_where_nothing_else_holds_the_vertex() @test
 	app.set_weight_vertices(crumb[..], b, 0.00001f);
 	test::eq(app.find_strays(), (usz)1);
 
-	test::eq(app.fix_weights(), (usz)1);
+	test::eq(app.fix_strays(app.strays), (usz)1);
 	test::@check(weight_of(&app, 76, k) == 0.0f, "the vertex B holds still holds K %f", weight_of(&app, 76, k));
-	test::@check(weight_of(&app, 77, k) == 1.0f, "the vertex only K held lost it: %f", weight_of(&app, 77, k));
-	test::@check(weight_of(&app, 78, k) == 1.0f, "the vertex left with a crumb lost K: %f", weight_of(&app, 78, k));
-	test::@check(app.strays_current() && app.strays.len == 1, "what the fix left is not listed");
+	test::@check(weight_of(&app, 77, k) == 1.0f, "standalone fix_strays stripped sole K: %f", weight_of(&app, 77, k));
+	test::@check(weight_of(&app, 78, k) == 1.0f, "standalone fix_strays stripped K over crumb: %f", weight_of(&app, 78, k));
+	test::eq(app.find_strays(), (usz)1);
+
+	test::@check(app.fix_weights() > 0, "fix_weights did nothing on the remaining sole-holder strays");
+	test::@check(weight_of(&app, 77, k) == 0.0f, "fix_weights left K on 77: %f", weight_of(&app, 77, k));
+	test::@check(weight_of(&app, 78, k) == 0.0f, "fix_weights left K on 78: %f", weight_of(&app, 78, k));
+	test::@check(share_of(&app, 77, b) > 0.99f, "fix_weights did not re-attach 77 to B: %f", share_of(&app, 77, b));
+	test::@check(share_of(&app, 78, b) > 0.99f, "fix_weights did not re-attach 78 to B: %f", share_of(&app, 78, b));
+	test::@check(app.strays_current() && app.strays.len == 0, "a stray was left after fix_weights");
+	test::eq(app.count_unused(), (usz)0);
+
+	test::@check(app.undo(), "nothing to undo");
+	test::@check(weight_of(&app, 77, k) == 1.0f && weight_of(&app, 78, k) == 1.0f,
+		"one undo did not restore K on 77 and 78");
 }
 
 <*
- Two strays on one vertex are each other's only company, so one stays: each
- joint taken off counts against the next.
-
- Re-introduce: in `AppState.fix_strays`, read the rest of a row from the weights
- as they were, and both come off.
+ Two strays on one vertex are each other's only company, so standalone
+ `fix_strays` leaves one joint on it; `fix_weights` clears both and re-attaches
+ the vertex to B.
 *>
 fn void two_strays_on_a_vertex_leave_one_joint_on_it() @test
 {
@@ -3612,17 +3620,19 @@ fn void two_strays_on_a_vertex_leave_one_joint_on_it() @test
 	app.set_weight_vertices(top[..], b, 0.0f);
 	test::eq(app.find_strays(), (usz)2);
 
-	app.fix_weights();
+	app.fix_strays(app.strays);
 	float kept = weight_of(&app, 76, k) + weight_of(&app, 76, m);
 	test::@check(kept == 1.0f, "K and M hold %f of the vertex between them, not one joint's 1", kept);
+
+	app.fix_weights();
+	test::@check(app.strays.len == 0, "a stray was left after fix_weights");
+	test::eq(app.count_unused(), (usz)0);
+	test::@check(share_of(&app, 76, b) > 0.99f, "fix_weights did not re-attach 76 to B: %f", share_of(&app, 76, b));
 }
 
 <*
- The red only paints over a weight view, so Fix weights turns one on when it
- leaves something to find. A view already up stays, and a clean rig turns none on.
-
- Re-introduce: in `AppState.fix_weights`, drop the `show_tint` call, and the card
- says red with none on the mesh.
+ Fix weights leaves no view forced on when it repairs everything (clean rig or
+ sole-holder stray re-attached to B), and preserves a view already up.
 *>
 fn void what_fix_weights_leaves_shows_on_the_mesh() @test
 {
@@ -3652,12 +3662,85 @@ fn void what_fix_weights_leaves_shows_on_the_mesh() @test
 	app.set_weight_vertices(top[..], k, 1.0f);
 	app.set_weight_vertices(top[..], b, 0.0f);
 	app.fix_weights();
-	test::@check(app.strays.len == 1, "the stray with nothing else on it is not left");
-	test::@check(app.tint_mode == TERRITORY, "what was left has no view to show in");
+	test::@check(app.strays.len == 0, "the sole-holder stray was not repaired by fix_weights");
+	test::eq(app.unused_count, (usz)0);
+	test::@check(share_of(&app, 76, b) > 0.99f, "repaired vertex went to B=%f", share_of(&app, 76, b));
+	test::@check(app.tint_mode == OFF, "a fully repaired rig turned a view on");
 
 	app.show_tint(FALLOFF);
 	app.fix_weights();
 	test::@check(app.tint_mode == FALLOFF, "the fix swapped the view that was up");
+}
+
+<*
+ End-to-end on the shipped humanoid: a 100% wrist_L stray on an index_2_L
+ vertex is detected via bone-scaled thresholds, stripped and re-attached to
+ index_2_L by Fix weights, and restored by one undo.
+*>
+fn void fix_weights_repairs_finger_stray_in_one_undo() @test
+{
+	String path = "assets/animations/humanoid.glb";
+	rig::TriMesh mesh = rig::load_gltf(mem, path)!!;
+	defer mesh.free(mem);
+	crig::AppState app = crig::new_app(mesh, path);
+	defer app.free();
+	test::@check(app.import_rig_from_source(), "the humanoid rig must import");
+
+	uint wrist = helpers::dot_named(&app, "wrist_L");
+	uint index_2 = helpers::dot_named(&app, "index_2_L");
+	test::@check(wrist != 0 && index_2 != 0, "humanoid has wrist_L and index_2_L");
+
+	crig::RigView view = app.open_rig(mem)!!;
+	float[] painted = app.weights(mem, &view);
+	usz bones = view.len();
+	sz wrist_j = view.joint_of(wrist);
+	sz index_2_j = view.joint_of(index_2);
+	view.free(mem);
+	defer alloc::free(mem, painted);
+
+	rig::MeshAdjacency* around = app.adjacency_for();
+	sz picked = -1;
+	for (usz c = 0; c < around.classes(); c++)
+	{
+		usz v = (usz)around.first[c];
+		float[] row = painted[v * bones:bones];
+		float sum = 0.0f;
+		foreach (w : row) sum += w;
+		if (sum <= crig::UNUSED_TOTAL) continue;
+		if (row[(usz)index_2_j] / sum < 0.9f || row[(usz)wrist_j] > 0.0f) continue;
+
+		bool clean = true;
+		foreach (n : around.around(c))
+		{
+			usz nv = (usz)around.first[n];
+			float[] nrow = painted[nv * bones:bones];
+			float nsum = 0.0f;
+			foreach (w : nrow) nsum += w;
+			if (nsum <= crig::UNUSED_TOTAL || nrow[(usz)wrist_j] / nsum >= crig::AREA_LEAK_FLOOR)
+			{
+				clean = false;
+				break;
+			}
+		}
+		if (clean) { picked = (sz)v; break; }
+	}
+	test::@check(picked >= 0, "found an index_2_L vertex isolated from wrist_L");
+
+	uint[1] target = { (uint)picked };
+	assign(&app, target[..], wrist);
+	test::eq(app.find_strays(), (usz)1);
+	test::eq(app.strays[0].dot, wrist);
+
+	test::@check(app.fix_weights() > 0, "fix_weights did nothing on the finger stray");
+	test::@check(app.strays_current() && app.strays.len == 0, "finger stray remained after fix_weights");
+	test::eq(app.count_unused(), (usz)0);
+	test::@check(weight_of(&app, (uint)picked, wrist) == 0.0f, "wrist_L stayed on vertex %d: %f",
+		picked, weight_of(&app, (uint)picked, wrist));
+	test::@check(share_of(&app, (uint)picked, index_2) > 0.5f, "vertex %d did not re-attach to index_2_L: %f",
+		picked, share_of(&app, (uint)picked, index_2));
+
+	test::@check(app.undo(), "nothing to undo");
+	test::@check(weight_of(&app, (uint)picked, wrist) == 1.0f, "undo did not restore wrist_L on vertex %d", picked);
 }
 
 <*

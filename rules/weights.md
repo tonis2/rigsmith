@@ -37,10 +37,15 @@
 - **Why:** the stray survey reads one copy of a point, so a stray on the other copy only shows once tears close; removing strays before filling unused vertices stops a neighbour flood from copying a stray onto an unused vertex; isolating chains stops webbing vertices between two fingers from blending sibling fingers.
 - **Tests:** `a_stray_on_a_torn_point_goes_from_both_copies`, `one_fix_closes_tears_and_strays_in_one_undo`, `fix_weights_reattaches_unused_vertices_in_one_undo` in `weights_test.c3`; `test/algo/unused_fix_test.c3`.
 
+## Strays scale to the bone they sit on
+- **Rule:** a minor weight island is a stray when its gap to its joint's main region and its `pull_apart` both clear either the whole-body thresholds (`STRAY_GAP * height`, `STRAY_PULL * height`) or the surrounding joint's own bone scale (`STRAY_BONE_GAP * bone`, `STRAY_BONE_PULL * bone`, via `skeleton_bone_length`).
+- **Why:** on a 1.80 m biped, `0.10 * height` (18 cm) and `0.05 * height` (9 cm/rad) are wider than an entire hand (~17 cm), so a wrist vertex stuck on a finger knuckle (`gap = 3.7 cm`, `pull = 6.7 cm/rad`) went undetected while spiking 3× on every curl. Scaling against the surrounding joint's bone catches finger and thumb strays while keeping knuckle blends and torso seams at zero false positives.
+- **Tests:** `test/algo/stray_detection_test.c3`; `weights_test.c3`.
+
 ## A stray fix never empties a vertex
-- **Rule:** a stray's joint stays on a vertex the rest of its row holds less than `STRAY_REST_FLOOR` of. The vertex stays listed. When Fix weights leaves anything, it turns on Weight preview, because the red only paints over a weight view.
-- **Why:** on steiner one click left 17 torso vertices with nothing or a crumb, so they rode the root or a shoulder at full share and made a new spike (2026-11-06). The card said "marked red" over a textured mesh with no red on it.
-- **Tests:** `a_stray_keeps_its_joint_where_nothing_else_holds_the_vertex`, `two_strays_on_a_vertex_leave_one_joint_on_it`, `what_fix_weights_leaves_shows_on_the_mesh` in `weights_test.c3`.
+- **Rule:** standalone `fix_strays` keeps a stray's joint on any vertex whose remaining joints hold less than `STRAY_REST_FLOOR`, so calling `fix_strays` alone never empties a vertex or promotes a crumb. **Fix weights** (`AppState.fix_weights`), which runs `fix_unused` immediately after `fix_strays` in the same undo step, clears sole-holder strays (and any sub-`STRAY_REST_FLOOR` crumbs above `UNUSED_TOTAL` on those vertices) so `fix_unused` re-attaches them from their chain-isolated welded neighbours. If Fix weights still leaves strays or tears, it turns on Weight preview so the red marks show.
+- **Why:** standalone `fix_strays` still guards against leaving vertices unattached (`steiner`, 2026-11-06), while **Fix weights** can repair 100%-stray vertices (such as an imported finger vertex weighted solely to `wrist_L`) in one undoable click once `fix_unused` (2026-12-01) follows it.
+- **Tests:** `a_stray_keeps_its_joint_where_nothing_else_holds_the_vertex`, `two_strays_on_a_vertex_leave_one_joint_on_it`, `what_fix_weights_leaves_shows_on_the_mesh`, `fix_weights_repairs_finger_stray_in_one_undo` in `weights_test.c3`.
 
 ## Paint carries only downward
 - **Rule:** a layer partner takes the painted value only when automatic rows agree and it lies under the painted surface or back to back with it. Paint never carries up onto a covering layer, or sideways.

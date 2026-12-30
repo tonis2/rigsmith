@@ -44,6 +44,47 @@ fn uint parent_dot(RigDocument* doc, uint id)
 }
 
 <*
+ How long a joint's own bone is in a built skeleton: the segment to the child
+ continuing most nearly straight from the bone arriving at it, or the shortest
+ child at a root. A leaf's own bone is the one arriving at it; a lone joint is 0.
+
+ @param [&in] skeleton : "Model-space skeleton"
+ @param joint : "Joint index into skeleton"
+ @return "Bone length in model units, or 0 for an out-of-range or lone joint"
+*>
+fn float skeleton_bone_length(rig::Skeleton* skeleton, usz joint)
+{
+	if (joint >= skeleton.joints.len) return 0.0f;
+
+	int parent = skeleton.parents[joint];
+	Vec3 arriving = parent >= 0 ? skeleton.joints[joint] - skeleton.joints[(usz)parent] : (Vec3){};
+	float arriving_length = arriving.length();
+
+	float chosen = 0.0f;
+	float straightest = -2.0f;
+	foreach (usz c, cp : skeleton.parents)
+	{
+		if (cp != (int)joint) continue;
+		Vec3 bone = skeleton.joints[c] - skeleton.joints[joint];
+		float length = bone.length();
+		if (length <= 0.0f) continue;
+
+		if (arriving_length > 0.0f)
+		{
+			float straight = bone.dot(arriving) / (length * arriving_length);
+			if (straight <= straightest) continue;
+			straightest = straight;
+			chosen = length;
+		}
+		else if (chosen == 0.0f || length < chosen)
+		{
+			chosen = length;
+		}
+	}
+	return chosen > 0.0f ? chosen : arriving_length;
+}
+
+<*
  How long a joint's own bone is: the segment to its primary child.
 
  The primary child is the one its rotation limits name; otherwise the child that

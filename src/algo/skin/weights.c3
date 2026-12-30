@@ -123,6 +123,11 @@ const float STRAY_GAP = 0.1f;
 // fraction of the model's height, for it to be a stray — see `pull_apart`.
 const float STRAY_PULL = 0.05f;
 
+// On a small bone (a finger, a toe), whole-body height thresholds are wider
+// than the limb; also scale gap and pull to the surrounding joint's bone.
+const float STRAY_BONE_GAP = 0.75f;
+const float STRAY_BONE_PULL = 0.5f;
+
 // The colour the Unused overlay marks a vertex no joint holds in — Blender's
 // "missing" colour, which no territory hue, the falloff ramp nor stray red is.
 const Vec3 UNUSED_MAGENTA = { 1.0, 0.0, 1.0 };
@@ -328,24 +333,34 @@ fn StrayIsland[] find_stray_islands(Allocator allocator, rig::TriMesh* geometry,
 				}
 				foreach (r : region) nearest = math::min(nearest, (point[r] - point[c]).length());
 			}
-			if (!bordered || nearest < STRAY_GAP * height) continue;
+			if (!bordered) continue;
 
 			// The mesh around it, as one row: what the island moves with once fixed.
 			float total = 0.0f;
 			foreach (weight : fill) total += weight;
 			if (total <= 0.0f) continue;
 			foreach (&weight : fill) *weight /= total;
+			beside[..] = fill[..];
+			beside[b] = 0.0f;
+			sz around_joint = row_owner(beside);
+			float bone = around_joint >= 0 ? skeleton_bone_length(&view.skeleton, (usz)around_joint) : 0.0f;
+			float gap_limit = STRAY_GAP * height;
+			float pull_limit = STRAY_PULL * height;
+			if (bone > 0.0f)
+			{
+				gap_limit = math::min(gap_limit, STRAY_BONE_GAP * bone);
+				pull_limit = math::min(pull_limit, STRAY_BONE_PULL * bone);
+			}
+			if (nearest < gap_limit) continue;
 			float pull = 0.0f;
 			for (usz c = 0; c < classes; c++)
 			{
 				if (island[c] == k) pull = math::max(pull, pull_apart(&view.skeleton, share[c * bones:bones], fill, point[c], limb));
 			}
-			if (pull < STRAY_PULL * height) continue;
+			if (pull < pull_limit) continue;
 
 			StrayIsland stray = { .dot = view.dot_ids[b], .centre = middle / (float)members, .peak = peak,
 				.gap = nearest / height, .pull = pull / height };
-			beside[..] = fill[..];
-			beside[b] = 0.0f;
 			stray.around_count = strongest_shares(beside, view.dot_ids, stray.around[..], beside_shares[..], 0.0f);
 			usz held = 0;
 			for (usz v = 0; v < count; v++) if (island[around.class_of[v]] == k) held++;

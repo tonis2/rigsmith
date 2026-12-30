@@ -396,7 +396,7 @@ fn ToolTable new_tool_table(AppState* app)
 	});
 	server.add_tool({
 		.name = "fix_strays",
-		.description = "Take every stray get_weights lists off its dot — an island of a dot's weight cut off from the rest of it, which a pose pulls out of the body as a spike. That dot's weight on the island goes to 0 and no other dot's changes; a vertex nothing else holds keeps the dot and stays listed, since it would otherwise follow the root. One call is one undo step. The Weights card's Fix weights runs fix_tears, fix_strays, then fix_unused, as one step. Answers how many strays it found, how many vertices it changed, and the strays left, as get_weights lists them.",
+		.description = "Take every stray get_weights lists off its dot — an island of a dot's weight cut off from the rest of it, which a pose pulls out of the body as a spike. That dot's weight on the island goes to 0 and no other dot's changes; standalone fix_strays keeps the dot on a vertex nothing else holds so it cannot follow the root. One call is one undo step. The Weights card's Fix weights runs fix_tears, clears strays (including sole-holder strays and sub-floor crumbs on them), then runs fix_unused to re-attach them from welded neighbours, all as one step. Answers how many strays it found, how many vertices it changed, and the strays left, as get_weights lists them.",
 		.input_schema = `{"type":"object","properties":{}}`,
 		.handler = &tool_fix_strays,
 		.user_data = app,

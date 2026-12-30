@@ -616,20 +616,31 @@ fn StrayIsland[] AppState.stray_islands(&self, Allocator allocator)
 	return find_stray_islands(allocator, &self.geometry, around, self.joined_layers(), &view, painted, height);
 }
 
+// Whether `fix_strays` keeps a stray's joint when nothing else really holds the
+// vertex (standalone `fix_strays`), or clears it (with sub-`STRAY_REST_FLOOR`
+// crumbs) for `fix_unused` to re-attach immediately afterwards (`fix_weights`).
+enum StraySole
+{
+	KEEP,
+	CLEAR,
+}
+
 <*
  Take each stray's joint off the stray, as one undo step.
 
  A stray is an island of one joint's weight cut off from the rest of it, so
  the fix is that joint's alone: its weight on the island's vertices goes to 0
  and every other joint keeps what it holds there. The joint is held from then
- on (`replace_column`). A vertex nothing else holds keeps the joint: taken off,
- it would fall to the root or a crumb, a new spike. It stays a stray, for the
- brush or the lasso.
+ on (`replace_column`). With `KEEP`, a vertex nothing else holds keeps the
+ joint so it cannot fall to the root or a crumb and stays listed as a stray.
+ With `CLEAR`, it and any sub-`STRAY_REST_FLOOR` crumbs above `UNUSED_TOTAL`
+ are zeroed so `fix_unused` re-attaches the vertex from its welded neighbours.
 
  @param commit : `Close the undo group — false when another fix joins this step.`
+ @param sole : `Whether to keep or clear a stray whose remaining row is below STRAY_REST_FLOOR.`
  @return `How many vertices changed; 0 when nothing did.`
 *>
-fn usz AppState.fix_strays(&self, StrayIsland[] strays, bool commit = true)
+fn usz AppState.fix_strays(&self, StrayIsland[] strays, bool commit = true, StraySole sole = KEEP)
 {
 	usz count = self.geometry.positions.len;
 	if (strays.len == 0 || count == 0) return 0;
@@ -644,6 +655,8 @@ fn usz AppState.fix_strays(&self, StrayIsland[] strays, bool commit = true)
 	defer if (painted.len > 0) alloc::free(mem, painted);
 	if (bones == 0 || painted.len < count * bones) return 0;
 
+	bool[] clear_crumb = sole == CLEAR ? alloc::new_array(mem, bool, (sz)bones) : (bool[]){};
+	defer if (clear_crumb.len > 0) alloc::free(mem, clear_crumb);
 	float[] column = alloc::new_array(mem, float, (sz)count);
 	defer alloc::free(mem, column);
 	usz changed = 0;
@@ -665,13 +678,36 @@ fn usz AppState.fix_strays(&self, StrayIsland[] strays, bool commit = true)
 				if ((usz)v >= count || column[v] == 0.0f) continue;
 				float rest = 0.0f;
 				for (usz b = 0; b < bones; b++) if ((sz)b != joint) rest += painted[(usz)v * bones + b];
-				if (rest < STRAY_REST_FLOOR) continue;
+				if (rest < STRAY_REST_FLOOR)
+				{
+					if (sole == KEEP) continue;
+					// Clear crumbs above UNUSED_TOTAL so fix_unused re-attaches
+					// the vertex instead of promoting a crumb to 100%.
+					if (rest > UNUSED_TOTAL)
+					{
+						for (usz b = 0; b < bones; b++)
+						{
+							if ((sz)b == joint || painted[(usz)v * bones + b] <= UNUSED_TOTAL) continue;
+							painted[(usz)v * bones + b] = 0.0f;
+							clear_crumb[b] = true;
+						}
+					}
+				}
 				column[v] = 0.0f;
 				// Two strays on a vertex must not each count on the other staying.
 				painted[(usz)v * bones + (usz)joint] = 0.0f;
 			}
 		}
 		changed += self.replace_column(&view, stray.dot, column, commit: false);
+	}
+	if (sole == CLEAR)
+	{
+		for (usz b = 0; b < bones; b++)
+		{
+			if (!clear_crumb[b]) continue;
+			for (usz v = 0; v < count; v++) column[v] = painted[v * bones + b];
+			changed += self.replace_column(&view, view.dot_ids[b], column, commit: false);
+		}
 	}
 	if (changed == 0) return 0;
 	if (commit) self.undo_stack.commit();
@@ -799,11 +835,11 @@ fn usz AppState.fix_weights(&self)
 	defer free_tears(mem, tears);
 	usz closed = self.fix_tears(tears, commit: false);
 
+	usz unused_before = self.count_unused();
 	StrayIsland[] strays = self.stray_islands(mem);
 	defer free_strays(mem, strays);
-	usz stripped = self.fix_strays(strays, commit: false);
+	usz stripped = self.fix_strays(strays, commit: false, sole: CLEAR);
 
-	usz unused_before = self.count_unused();
 	usz attached = self.fix_unused(commit: false);
 
 	usz changed = closed + stripped + attached;
