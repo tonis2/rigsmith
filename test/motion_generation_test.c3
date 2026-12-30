@@ -25,6 +25,7 @@ import std::io::file;
 import std::io::path;
 import std::os::env;
 import llm::pipeline;
+import llm::host;
 
 const String GENERATION_DIR = "build/test-generation";
 
@@ -347,6 +348,9 @@ fn void the_pipeline_runs_from_the_plugins_folder() @test
 	test::@check(app.llm_plugin_problem("kimodo") == "", "kimodo would not run: %s", app.llm_plugin_problem("kimodo"));
 	test::@check(app.llm_plugin_problem("creature") == "", "creature would not run: %s", app.llm_plugin_problem("creature"));
 	test::@check(app.llm_plugin_problem("nosuch").contains("not in"), "a missing plugin is named");
+	llm::pipeline::CoreInfo core = llm::pipeline::core_info(plugins);
+	test::@check(core.found && core.host == llm::host::API && core.host >= 5,
+		"bundled core host %d does not match API %d (>= 5)", core.host, llm::host::API);
 
 	app.config.motion_generator.plugins = "build/no_such_plugins";
 	String chosen = app.llm_plugins_directory();
