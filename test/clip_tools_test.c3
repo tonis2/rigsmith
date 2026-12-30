@@ -16,6 +16,7 @@ import crig_tests::mcp;
 import crig_tests::shared_app;
 import std::collections::object;
 import std::core::test;
+import std::encoding::json;
 import std::io;
 import std::io::file;
 import std::io::path;
@@ -475,6 +476,124 @@ fn void a_deferred_clip_keeps_its_settings_when_imported() @test
 	test::@check(!clip.lazy && clip.keyframes.len > 0, "it holds its keys now");
 	test::@check(settings_survive(clip), "the imported clip lost its blend, loop or ground (blend %s, loop %s)",
 		clip.blend == SMOOTH ? "smooth" : "linear", clip.loop ? "true" : "false");
+}
+
+fn sz clip_max_samples(String glb_path, String clip_name) @local
+{
+	gltf::GltfStream? opened = gltf::open(glb_path, mem);
+	if (catch opened) return -1;
+	gltf::GltfStream stream = opened;
+	defer stream.close();
+	sz max_keys = 0;
+	foreach (anim : stream.gltf.animations)
+	{
+		if (anim.name != clip_name) continue;
+		foreach (sampler : anim.samplers)
+		{
+			sz cnt = stream.gltf.accessors[(sz)sampler.input].count;
+			if (cnt > max_keys) max_keys = cnt;
+		}
+	}
+	return max_keys;
+}
+
+fn void re_saving_a_model_with_smooth_grounded_model_clip_does_not_grow() @test
+{
+	const String GLB = "build/clip-tools-resave-model.glb";
+	String sidecar = crig::session_path(mem, GLB);
+	defer sidecar.free(mem);
+	(void)file::delete(GLB);
+	(void)file::delete(sidecar);
+	defer (void)file::delete(GLB);
+	defer (void)file::delete(sidecar);
+
+	// Copy humanoid.glb and save a smooth, grounded model-owned clip (not authored).
+	char[] bytes = file::load(mem, "assets/animations/humanoid.glb")!!;
+	defer alloc::free(mem, bytes);
+	file::save(GLB, bytes)!!;
+
+	{
+		rig::TriMesh mesh = rig::load_gltf(mem, GLB)!!;
+		defer mesh.free(mem);
+		crig::AppState app = crig::new_app(mesh, GLB);
+		defer app.free();
+		test::@check(app.import_rig_from_source(), "humanoid rig imports");
+		crig::AnimRef ref = app.resolve_bound(0);
+		test::@check(ref.valid(), "humanoid has a bound clip");
+		if (!ref.valid()) return;
+		app.ensure_clip_imported(ref);
+		crig::AnimTemplate* clip = app.clip(ref);
+		clip.blend = SMOOTH;
+		if (clip.ground.feet.len == 0)
+		{
+			crig::AnimFoot[] feet = alloc::new_array(mem, crig::AnimFoot, 1);
+			feet[0] = { .joint = "ankle_L".copy(mem), .down = 0.0f, .up = 0.5f };
+			clip.ground = { .feet = feet };
+		}
+		app.saves_in_place = true;
+		app.save_session();
+	}
+
+	sz size_1 = (sz)file::get_size(GLB)!!;
+	sz keys_1 = 0;
+	String clip_name = "";
+	{
+		gltf::GltfStream stream = gltf::open(GLB, mem)!!;
+		defer stream.close();
+		String? settings = stream.gltf.extras.get(crig::PACK_KEY_CLIPS);
+		test::@check(@ok(settings), "saved model carries extras.clips");
+		if (try settings)
+		{
+			test::@check(settings.contains(`"blend":"smooth"`) && settings.contains(`"ground"`),
+				"saved model kept smooth and ground: %s", settings);
+			test::@check(!settings.contains(`"sparse"`),
+				"saved model must not write sparse schedule: %s", settings);
+		}
+		Object* parsed = json::parse(tmem, settings ?? "{}")!!;
+		foreach (anim : stream.gltf.animations)
+		{
+			if (parsed.has_key(anim.name)) { clip_name = anim.name.copy(mem); break; }
+		}
+	}
+	defer if (clip_name.len > 0) clip_name.free(mem);
+	test::@check(clip_name.len > 0, "found saved smooth/grounded clip");
+	if (clip_name.len == 0) return;
+	keys_1 = clip_max_samples(GLB, clip_name);
+
+	// Reopen and save twice more as a model-owned clip.
+	sz[2] next_sizes;
+	sz[2] next_keys;
+	for (int round = 0; round < 2; round++)
+	{
+		rig::TriMesh mesh = rig::load_gltf(mem, GLB)!!;
+		defer mesh.free(mem);
+		crig::AppState app = crig::new_app(mesh, GLB);
+		defer app.free();
+		test::@check(app.load_session(), "sidecar reopens");
+		test::@check(app.import_rig_from_source(), "rig re-imports");
+		app.saves_in_place = true;
+		app.save_session();
+		next_sizes[round] = (sz)file::get_size(GLB)!!;
+		next_keys[round] = clip_max_samples(GLB, clip_name);
+	}
+
+	sz keys_2 = next_keys[0];
+	sz keys_3 = next_keys[1];
+	sz size_3 = next_sizes[1];
+	test::@check(keys_3 < keys_1 * 2,
+		"re-saving multiplied %s from %d to %d samples", clip_name, keys_1, keys_3);
+	test::@check(keys_3 - keys_2 <= keys_2 - keys_1,
+		"re-saving %s is not converging: %d -> %d -> %d samples", clip_name, keys_1, keys_2, keys_3);
+	test::@check(size_3 <= size_1 + size_1 / 10,
+		"re-saving grew GLB from %d to %d bytes", size_1, size_3);
+
+	gltf::GltfStream check_stream = gltf::open(GLB, mem)!!;
+	defer check_stream.close();
+	String settings_after = check_stream.gltf.extras.get(crig::PACK_KEY_CLIPS) ?? "";
+	test::@check(settings_after.contains(`"blend":"smooth"`) && settings_after.contains(`"ground"`),
+		"re-save lost smooth/ground: %s", settings_after);
+	test::@check(!settings_after.contains(`"sparse"`),
+		"re-save reintroduced sparse schedule: %s", settings_after);
 }
 
 // ---------------------------------------------------------------------------

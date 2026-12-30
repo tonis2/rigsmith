@@ -764,6 +764,9 @@ fn void apply_clip_extras(Allocator allocator, AnimTemplate[] clips, String sour
 			}
 			if (valid_sparse)
 			{
+				List{AnimKeyframe} compacted;
+				compacted.init(allocator);
+				defer compacted.free();
 				foreach (&frame : clip.keyframes)
 				{
 					Object* schedule = null;
@@ -828,8 +831,21 @@ fn void apply_clip_extras(Allocator allocator, AnimTemplate[] clips, String sour
 						}
 					}
 					if (frame.dots.len > 0) alloc::free(allocator, frame.dots);
-					frame.dots = kept.to_array(allocator);
+					if (kept.len() > 0)
+					{
+						compacted.push({ .time = frame.time, .dots = kept.to_array(allocator) });
+					}
 					kept.free();
+				}
+				if (compacted.len() > 0)
+				{
+					alloc::free(allocator, clip.keyframes);
+					clip.keyframes = compacted.to_array(allocator);
+				}
+				else
+				{
+					alloc::free(allocator, clip.keyframes);
+					clip.keyframes = {};
 				}
 				clip.compile_tracks(allocator);
 			}

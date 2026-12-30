@@ -874,15 +874,9 @@ fn float[] AppState.imported_dense(&self, Allocator allocator, RigView* view)
 fn bool AppState.stamp_asset_metadata(&self, String path, AnimTemplate[] clips = {}, bool clips_replaced = false,
 	bool skin_written = false)
 {
-	// An authored clip's keys are in the sidecar, which `save_rig_beside` writes
-	// for every file this stamps; the model carries only its settings.
-	AnimTemplate[] authored = self.kept_authored_clips(mem);
-	defer if (authored.len > 0) alloc::free(mem, authored);
-	String[] elsewhere = alloc::new_array(mem, String, (sz)authored.len);
-	defer if (elsewhere.len > 0) alloc::free(mem, elsewhere);
-	foreach (usz i, clip : authored) elsewhere[i] = clip.name;
-
-	String clip_settings = clip_extras_text(mem, clips, elsewhere);
+	// Baked model files never carry "sparse" key schedules: authored clips live
+	// in full in the sidecar, and model-owned clips are already baked and thinned.
+	String clip_settings = clip_extras_text(mem, clips, schedule: SETTINGS_ONLY);
 	// Guarded: clips with nothing to declare come back as "", a literal that must
 	// not be freed.
 	defer if (clip_settings.len > 0) clip_settings.free(mem);

@@ -514,24 +514,25 @@ fn rig::Pose[] poses_at_times(
 	return posed;
 }
 
-// How many samples each span between keyframes is cut into when a clip has to
-// be baked. Four puts an eight-key cycle at a little over forty samples a
-// second, which is above what a cubic needs to be indistinguishable and below
-// what makes the file worth thinking about.
-const usz ANIM_BAKE_STEPS @local = 4;
-// An eased span bends its timing hardest at the flattened ends, which four
-// straight pieces cut visibly short; this many keeps it within the replay
-// tolerance an Auto curve is held to.
+// Smooth, grounded and live-layer spans are sampled at least this many times a
+// second. Sampling by rate rather than a fixed cut per span keeps re-baking a
+// baked clip idempotent instead of multiplying its keys on every save.
+const float ANIM_BAKE_RATE @local = 60.0f;
+// An eased span bends its timing hardest at the flattened ends, which a sparse
+// grid cuts visibly short; this many keeps it within the replay tolerance an
+// Auto curve is held to, capped so spans never fall below the width floor.
 const usz ANIM_EASE_BAKE_STEPS @local = 16;
-// An Auto curve over a long span (sparse hand keys) bends more than four
-// pieces follow, so it is also cut at least this many times a second.
-const float ANIM_AUTO_BAKE_RATE @local = 60.0f;
 
 // The pieces one span of `width` seconds is cut into.
-fn usz span_steps(usz steps, bool auto_curve, float width) @local
+fn usz span_steps(float width, bool dense, bool eased) @local
 {
-	if (!auto_curve) return steps;
-	return math::max(steps, (usz)math::ceil(width * ANIM_AUTO_BAKE_RATE));
+	if (!dense && !eased) return 1;
+	float scaled = width * ANIM_BAKE_RATE - 1.0e-3f;
+	usz by_rate = scaled > 1.0f ? (usz)math::ceil(scaled) : 1;
+	if (!eased) return by_rate;
+	usz floor_cap = width > ANIM_CONSTRAINT_BAKE_MIN_SPAN
+		? (usz)(width / ANIM_CONSTRAINT_BAKE_MIN_SPAN) : 1;
+	return math::max(by_rate, math::min(ANIM_EASE_BAKE_STEPS, floor_cap));
 }
 
 <*
@@ -613,16 +614,15 @@ fn float[] bake_key_times(
 	// to the first over what is left, and that span is part of the cycle — so it
 	// is sampled like any other and closed with the duration itself.
 	usz spans = keys - 1 + (wraps || (!template.loop && trailing_gap) ? (usz)1 : (usz)0);
-	usz steps = auto_curve || template.ground.solves() || force_dense ? ANIM_BAKE_STEPS : 1;
-	if (eased) steps = ANIM_EASE_BAKE_STEPS;
-	usz leading = leading_gap ? span_steps(steps, auto_curve, template.keyframes[0].time) : 0;
+	bool dense = auto_curve || template.ground.solves() || force_dense;
+	usz leading = leading_gap ? span_steps(template.keyframes[0].time, dense, eased) : 0;
 	usz edges;
 	usz inside;
 	for (usz s = 0; s < spans; s++)
 	{
 		float from = template.keyframes[s].time;
 		float to = s + 1 < keys ? template.keyframes[s + 1].time : template.duration;
-		inside += span_steps(steps, auto_curve, to - from);
+		inside += span_steps(to - from, dense, eased);
 		if (hold_curve && anim_time_before(to) > from) edges++;
 	}
 
@@ -636,7 +636,7 @@ fn float[] bake_key_times(
 	{
 		float from = template.keyframes[s].time;
 		float to = s + 1 < keys ? template.keyframes[s + 1].time : template.duration;
-		usz cut = span_steps(steps, auto_curve, to - from);
+		usz cut = span_steps(to - from, dense, eased);
 		for (usz i = 0; i < cut; i++)
 		{
 			times[at++] = from + (to - from) * (float)i / (float)cut;
@@ -863,33 +863,18 @@ fn float[] export_bake_times(
 {
 	if (poses) *poses = {};
 	bool constrained = baked && constraints.constrains_pose();
-	// The seed is deliberately sparse on the constrained path: the adaptive
-	// `refine_constraint_bake_times` below places a sample only where the
-	// constrained curve actually bends. Re-baking must be idempotent, or an
-	// in-place save densifies the clip it just read from the file and the file
-	// grows without end — a rig's limits are file metadata read back on every
-	// save, so nothing stops it. A single limited joint converges under the
-	// rotation tolerance on its own, but the check is an OR over every limited
-	// joint, so on a whole rig some joint almost always still misses and the
-	// spans subdivide forever; ANIM_CONSTRAINT_BAKE_MIN_SPAN is the width floor
-	// that makes the refine converge and reproduce an already-refined clip. Auto
-	// and ground clips still densify once through bake_times' own checks; that
-	// densification is not written back as auto or ground, so it cannot repeat.
+	// `bake_times` samples smooth, grounded and live-layer clips by rate rather
+	// than multiplying already-dense spans, and `ANIM_CONSTRAINT_BAKE_MIN_SPAN`
+	// bounds adaptive limit refinement so re-saving a model is idempotent.
 	float[] seed = bake_times(allocator, template, baked, force_dense);
+	// Collapse runs finer than the width floor on every baked non-HOLD clip, so
+	// clips previously densified to sub-millisecond spacing heal on the next save.
+	// HOLD clips keep adjacent-float pairs that mark instantaneous jumps.
+	if (baked && !template.uses_interpolation(HOLD))
+	{
+		seed = decimate_below_floor(seed, ANIM_CONSTRAINT_BAKE_MIN_SPAN);
+	}
 	if (!constrained) return seed;
-
-	// Collapse runs finer than the width floor before refining. A pure-linear clip
-	// samples between its own keys, so keys closer than the floor carry no detail
-	// the bake keeps — and a clip an earlier over-refinement collapsed to
-	// microsecond spacing (a corner chased toward the sample cap) would otherwise
-	// re-cost its whole sample count on every save, both in time and in file size.
-	// Only the pure-linear seed is safe to thin: an auto or ground seed is
-	// deliberately dense across each span for a curve the floor does not describe,
-	// and its samples are left alone.
-	bool plain_linear = !template.plays_layers(false) && !template.plays_live_layers() && !template.uses_interpolation(AUTO)
-		&& !template.uses_interpolation(HOLD) && !template.uses_easing()
-		&& !template.ground.solves();
-	if (plain_linear) seed = decimate_below_floor(seed, ANIM_CONSTRAINT_BAKE_MIN_SPAN);
 
 	float[] refined = refine_constraint_bake_times(allocator, skeleton, names,
 		template, constraints, seed, poses);
@@ -973,6 +958,15 @@ fn Vec3 rest_offset(rig::Skeleton* skeleton, usz joint)
 }
 
 <*
+ Whether `clip_extras_text` keeps each clip's per-key `"sparse"` schedule.
+*>
+enum ClipExtrasSchedule
+{
+	KEEP_SCHEDULE,
+	SETTINGS_ONLY,
+}
+
+<*
  What the clips say about themselves that glTF has no channel for: the blend
  mode, the ground spec and a cycle's trailing span, as one JSON object under
  `PACK_KEY_CLIPS`.
@@ -990,11 +984,10 @@ fn Vec3 rest_offset(rig::Skeleton* skeleton, usz joint)
  cycle that is not the authored one.
 
  **The key schedule is left to whoever already holds it.** A model saved beside
- its `<stem>.rigsmith.json` keeps every authored clip's keys there in full, so a
- copy in the model's extras is only weight — for a walk optimized to whole
- keys, hundreds of kilobytes of it. Those clips are named in `scheduled_elsewhere`
- and get the settings without the `sparse` member. A library pack has no sidecar
- and passes nothing, so its clips keep their schedule.
+ its `<stem>.rigsmith.json` keeps every authored clip's keys there in full, and
+ its model-owned clips are already baked and thinned, so baked model files pass
+ `SETTINGS_ONLY` and omit `"sparse"` for every clip. A library pack has no
+ sidecar and keeps the default `KEEP_SCHEDULE`.
 
  A key that keys every joint the clip keys, each on the channels it is keyed on
  throughout and nothing else said, is written `"dots":"all"` rather than as the
@@ -1002,8 +995,10 @@ fn Vec3 rest_offset(rig::Skeleton* skeleton, usz joint)
  `"keyed"`, left out when every joint is keyed on both.
 
  @param scheduled_elsewhere : `Clips, by name, whose key schedule lives in a sidecar and is left out here.`
+ @param schedule : `KEEP_SCHEDULE for unbaked library packs; SETTINGS_ONLY for baked model files.`
 *>
-fn String clip_extras_text(Allocator allocator, AnimTemplate[] templates, String[] scheduled_elsewhere = {})
+fn String clip_extras_text(Allocator allocator, AnimTemplate[] templates,
+	String[] scheduled_elsewhere = {}, ClipExtrasSchedule schedule = KEEP_SCHEDULE)
 {
 	DString out = dstring::new(allocator);
 	defer out.free();
@@ -1056,7 +1051,7 @@ fn String clip_extras_text(Allocator allocator, AnimTemplate[] templates, String
 		// keys. Keep that schedule for every pack clip, including plain LINEAR ones.
 		bool elsewhere = false;
 		foreach (name : scheduled_elsewhere) if (name == template.name) elsewhere = true;
-		if (template.keyframes.len > 0 && !flattened && !elsewhere)
+		if (template.keyframes.len > 0 && !flattened && !elsewhere && schedule == KEEP_SCHEDULE)
 		{
 			if (fields++ > 0) out.append_char(',');
 			// The joints `"dots":"all"` stands for, named once for the clip, and the
