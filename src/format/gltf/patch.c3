@@ -47,6 +47,9 @@ import libc;
 
 excuse SAVE_FAILED;
 
+const uint WIN32_MOVEFILE_REPLACE_EXISTING @feat(WIN32) @local = 0x1;
+extern fn int win32_move_file_ex_w(WString existing_file, WString new_file, uint flags) @cname("MoveFileExW") @feat(WIN32) @local;
+
 import std::collections::list;
 
 
@@ -882,6 +885,27 @@ fn char[]? glb_json_chunk(Allocator allocator, String path)
 }
 
 <*
+ Atomically replace `dst` with `src`, overwriting an existing destination on Windows too.
+
+ @param [in] src : "Temporary source path"
+ @param [in] dst : "Destination path to create or replace"
+ @require src.len > 0 : "Source path cannot be empty"
+ @require dst.len > 0 : "Destination path cannot be empty"
+
+ @return? SAVE_FAILED
+*>
+fn void? replace_file(String src, String dst) => @pool()
+{
+	$if env::WIN32:
+		WString wsrc = src.to_temp_wstring() ?? SAVE_FAILED~!;
+		WString wdst = dst.to_temp_wstring() ?? SAVE_FAILED~!;
+		if (win32_move_file_ex_w(wsrc, wdst, WIN32_MOVEFILE_REPLACE_EXISTING) == 0) return SAVE_FAILED~;
+	$else
+		if (libc::rename(src.zstr_tcopy(), dst.zstr_tcopy()) != 0) return SAVE_FAILED~;
+	$endif
+}
+
+<*
  Write `text` to `path` through a temporary file beside it, so the old file
  survives a full disk or a crash. See rules/files.md.
 
@@ -895,7 +919,7 @@ fn void? save_safely(String path, String text)
 	{
 		String temporary = path.tconcat(".tmp");
 		if (catch file::save(temporary, text)) return SAVE_FAILED~;
-		if (libc::rename(temporary.zstr_tcopy(), path.zstr_tcopy()) != 0)
+		if (catch replace_file(temporary, path))
 		{
 			(void)file::delete(temporary);
 			return SAVE_FAILED~;

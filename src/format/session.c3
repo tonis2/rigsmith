@@ -57,7 +57,6 @@ import std::collections::list;
 import std::encoding::json;
 import std::encoding::base64;
 import std::io;
-import libc;
 import std::math;
 import std::sort;
 import std::math::vector;
@@ -254,7 +253,7 @@ fn void? write_session(
 		(void)io::file::delete(temporary);
 		return SESSION_IO~;
 	}
-	if (libc::rename(temporary.zstr_tcopy(), path.zstr_tcopy()) != 0)
+	if (catch gltf_edit::replace_file(temporary, path))
 	{
 		(void)io::file::delete(temporary);
 		return SESSION_IO~;

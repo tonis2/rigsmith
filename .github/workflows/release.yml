@@ -78,18 +78,33 @@ jobs:
       - name: Install c3c
         run: |
           set -euo pipefail
-          url="https://github.com/c3lang/c3c/releases/download/${C3C_VERSION}/${{ matrix.c3c_asset }}"
-          curl -fsSL -o c3c-dist "$url"
+          archive="${{ matrix.c3c_asset }}"
+          url="https://github.com/c3lang/c3c/releases/download/${C3C_VERSION}/${archive}"
+          curl -fsSL -o "$archive" "$url"
           mkdir -p "$HOME/c3c"
-          case "${{ matrix.c3c_asset }}" in
-            *.zip)     unzip -q c3c-dist -d "$HOME/c3c" ;;
-            *.tar.gz)  tar -xzf c3c-dist -C "$HOME/c3c" ;;
+          case "$archive" in
+            *.zip)
+              if command -v unzip >/dev/null 2>&1; then
+                unzip -q "$archive" -d "$HOME/c3c"
+              elif [ -f /c/Windows/System32/tar.exe ]; then
+                /c/Windows/System32/tar.exe -xf "$archive" -C "$(cygpath -w "$HOME/c3c")"
+              else
+                powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath '$archive' -DestinationPath '$(cygpath -w "$HOME/c3c")' -Force"
+              fi
+              ;;
+            *.tar.gz)
+              tar -xzf "$archive" -C "$HOME/c3c"
+              ;;
           esac
+          rm -f "$archive"
           c3c_bin="$(find "$HOME/c3c" -type f \( -name c3c -o -name c3c.exe \) | head -1)"
           test -n "$c3c_bin" || { echo "no c3c in the archive"; find "$HOME/c3c" -maxdepth 2; exit 1; }
           chmod +x "$c3c_bin" || true
-          echo "$(dirname "$c3c_bin")" >> "$GITHUB_PATH"
-          rm c3c-dist
+          c3c_dir="$(dirname "$c3c_bin")"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            c3c_dir="$(cygpath -w "$c3c_dir")"
+          fi
+          echo "$c3c_dir" >> "$GITHUB_PATH"
 
       - run: c3c --version
 
